@@ -7,8 +7,8 @@ import type {
 import type { FriendLink } from "./types/friend"
 
 export const siteConfig: SiteConfig = {
-    title: "Maqa",
-    subTitle: "Blog",
+    title: "Maqa Blog",
+    subTitle: "maqa的小屋",
 
     favicon: "/favicon/favicon.ico", // Path of the favicon, relative to the /public directory
 
@@ -48,10 +48,10 @@ export const licenseConfig: LicenseConfig = {
 
 export const friendLinkConfig: FriendLink[] = [
     {
-        name: 'Motues',
-        avatar: 'https://www.motues.top/avatar.jpg',
-        url: 'https://www.motues.top',
-        description: 'Like River!'
+        name: 'MirrorTree',
+        avatar: 'https://wiki.mirror.bearcabbage.top/images/logo.png',
+        url: 'https://wiki.mirror.bearcabbage.top',
+        description: '棱镜树的小屋'
     },
     {
         name: 'Astro',

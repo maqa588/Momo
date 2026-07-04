@@ -1,5 +1,4 @@
 ---
-title: Strophe
 pubDate: 2026-06-16
 description: A high-performance, professional-grade subtitle authoring tool built natively for Apple platforms.
 image: "./strophe.webp"
@@ -9,7 +8,10 @@ slugId: momo/strophe/intro
 
 # Strophe 活字
 
-**Strophe** is a high-performance, professional-grade subtitle authoring tool built natively for Apple platforms. It combines modern **Liquid Glass** design aesthetics with industrial-grade audio/video processing technology, delivering an ultra-smooth subtitling experience for creators.
+**Strophe** is a high-performance, professional-grade subtitle authoring tool
+built natively for Apple platforms. It combines modern **Liquid Glass** design
+aesthetics with industrial-grade audio/video processing technology, delivering
+an ultra-smooth subtitling experience for creators.
 
 ![Strophe](./strophe.webp "Strophe Logo")
 
@@ -17,37 +19,47 @@ slugId: momo/strophe/intro
 
 ### Video Playback
 
-- **FFmpeg-Powered Engine**: Full support for formats not natively supported by AVFoundation, including MKV, WebM, FLV, AVI, and more
-- **VideoToolbox Hardware Acceleration**: Zero-copy GPU decoding for H.264/H.265 with minimal CPU usage
-- **Metal Rendering**: High-performance GPU-based BT.709 color conversion for accurate video display
+- **FFmpeg-Powered Engine**: Full support for formats not natively supported by
+  AVFoundation, including MKV, WebM, FLV, AVI, and more
+- **VideoToolbox Hardware Acceleration**: Zero-copy GPU decoding for H.264/H.265
+  with minimal CPU usage
+- **Metal Rendering**: High-performance GPU-based BT.709 color conversion for
+  accurate video display
 - **Cross-Platform**: Native support for both macOS and iOS
 
 ### Waveform & Timeline
 
-- **High-Performance Waveform Engine**: Real-time dual-layer rendering of Peak (transient) and RMS (energy envelope) using `Accelerate` framework and `vDSP`
-- **ProMotion Full Frame Rate**: Interpolation algorithms and `TimelineView`-driven rendering supporting 120Hz displays
+- **High-Performance Waveform Engine**: Real-time dual-layer rendering of Peak
+  (transient) and RMS (energy envelope) using `Accelerate` framework and `vDSP`
+- **ProMotion Full Frame Rate**: Interpolation algorithms and
+  `TimelineView`-driven rendering supporting 120Hz displays
 - **Logic Pro-Style Interactions**:
-  - **Smart Zoom**: `Option + Scroll` for rapid zooming with automatic ruler precision adjustment
+  - **Smart Zoom**: `Option + Scroll` for rapid zooming with automatic ruler
+    precision adjustment
   - **Professional Playhead**: Draggable magnetic playhead with real-time scrubbing
   - **Auto-Follow**: Automatic centering during playback to maintain creative focus
 
 ### Subtitle Editing
 
-- **J/K Slapping Mode**: Professional rhythm-based subtitle timing using J and K keys
-- **Selection & Creation Tools**: Switch between selection mode and creation mode for efficient workflow
+- **J/K Slapping Mode**: Professional rhythm-based subtitle timing using J and K
+  keys
+- **Selection & Creation Tools**: Switch between selection mode and creation
+  mode for efficient workflow
 - **Frame-Accurate Timing**: Automatic frame snapping based on video frame rate
 - **Overlap Detection**: Visual indicators for overlapping subtitle blocks
 - **Soft Subtitle Preview**: Real-time preview of embedded subtitles
 
 ### Project Management
 
-- **.strophe Project Format**: Save and restore complete project state including media references
+- **.strophe Project Format**: Save and restore complete project state including
+  media references
 - **Auto-Save**: Automatic project saving every 30 seconds
 - **Export**: Generate SRT subtitle files from your projects
 
 ### Modern Design
 
-- **Liquid Glass UI** (macOS 26+ / iOS 26+): Beautiful translucent materials with vibrant depth effects
+- **Liquid Glass UI** (macOS 26+ / iOS 26+): Beautiful translucent materials
+  with vibrant depth effects
 - **Legacy Support**: Clean fallback styling for older macOS/iOS versions
 - **Dark Mode**: Full support for system appearance preferences
 - **Keyboard Shortcuts**: Comprehensive keyboard shortcuts for power users

@@ -19,7 +19,13 @@ const blogCollection = defineCollection({
 const specCollection = defineCollection({
     loader: glob({ pattern: '**/[^_]*.md', base: "./src/content/spec" }),
 })
+
+const stropheCollection = defineCollection({
+    loader: glob({ pattern: '**/[^_]*.md', base: "./src/content/strophe" }),
+})
+
 export const collections = {
     blog: blogCollection,
     spec: specCollection,
+    strophe: stropheCollection,
 }

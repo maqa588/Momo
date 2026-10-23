@@ -42,6 +42,7 @@ const indexPage = getRelativeLocaleUrl(currentLang, "/");
 const archivesPage = getRelativeLocaleUrl(currentLang, "/archives/");
 const friendsPage = getRelativeLocaleUrl(currentLang, "/friends/");
 const aboutPage = getRelativeLocaleUrl(currentLang, "/about/");
+const strophePage = getRelativeLocaleUrl(currentLang, "/strophe/");
 
 // 顶栏在 swup 容器之外，换页 / 换语言都不会重建：文案与链接只能由脚本按当前语言重算
 // （见脚本里的 syncPersistedHeader）。这里把每种语言的文案一起渲染进 data 属性。
@@ -155,6 +156,10 @@ if (profileConfig.indexPage) {
           <a href={ archivesPage } data-i18n-path="/archives/" data-i18n-labels={JSON.stringify(i18nLabels("header.archive"))} aria-current={isCurrentPage(archivesPage) ? 'page' : undefined} class={navLinkClass}>
               <span data-i18n-text>{t("header.archive")}</span>
           </a>
+          <!-- 活字链接 -->
+          <a href={ strophePage } data-i18n-path="/strophe/" data-i18n-labels={JSON.stringify(i18nLabels("header.strophe"))} aria-current={isCurrentPage(strophePage) ? 'page' : undefined} class={navLinkClass}>
+              <span data-i18n-text>{t("header.strophe")}</span>
+          </a>
           <!-- 关于链接 -->
           <a href={ aboutPage } data-i18n-path="/about/" data-i18n-labels={JSON.stringify(i18nLabels("header.about"))} aria-current={isCurrentPage(aboutPage) ? 'page' : undefined} class={navLinkClass}>
               <span data-i18n-text>{t("header.about")}</span>
@@ -188,6 +193,10 @@ if (profileConfig.indexPage) {
             <a href={ archivesPage } data-i18n-path="/archives/" data-i18n-labels={JSON.stringify(i18nLabels("header.archive"))} class={mobileNavLinkClass(archivesPage)}>
                 <Icon name="fa6-solid:book-bookmark" class="w-4 h-4 opacity-70" />
                 <span data-i18n-text>{t("header.archive")}</span>
+            </a>
+            <a href={ strophePage } data-i18n-path="/strophe/" data-i18n-labels={JSON.stringify(i18nLabels("header.strophe"))} class={mobileNavLinkClass(strophePage)}>
+                <Icon name="fa6-solid:font" class="w-4 h-4 opacity-70" />
+                <span data-i18n-text>{t("header.strophe")}</span>
             </a>
             <a href={ aboutPage } data-i18n-path="/about/" data-i18n-labels={JSON.stringify(i18nLabels("header.about"))} class={mobileNavLinkClass(aboutPage)}>
                 <Icon name="fa6-solid:user" class="w-4 h-4 opacity-70" />

@@ -80,8 +80,7 @@ const schemas = [
 // 转义 < 防止正文里的 </script> 提前闭合标签
 const jsonLd = JSON.stringify(schemas).replace(/</g, '\\u003c');
 
-// ---- 第三方域名预热（统计脚本 / 评论后端）----
-const umamiScript = 'https://umami.motues.top/script.js';
+// ---- 第三方域名预热（评论后端）----
 function originOf(value?: string) {
   if (!value) return '';
   try {
@@ -211,15 +210,10 @@ const photoCoverOn = photoCoverEnabled();
     {markdownFont && <link rel="stylesheet" href={lxgwBrightCss} media="print" onload="this.media='all'">}
     {markdownFont && <noscript><link rel="stylesheet" href={lxgwBrightCss}></noscript>}
 
-    <!-- 第三方域名连接预热：统计域名随时可能用到，评论后端只在文章页预热 -->
-    <link rel="dns-prefetch" href={originOf(umamiScript)}>
-    <link rel="preconnect" href={originOf(umamiScript)} crossorigin>
+    <!-- 第三方域名连接预热：评论后端只在文章页预热 -->
     {commentOrigin && <link rel="dns-prefetch" href={commentOrigin}>}
     {commentOrigin && <link rel="preconnect" href={commentOrigin} crossorigin>}
 
-    <!-- data-swup-ignore-script：umami 的采集脚本只加载一次；
-         换页的 PV 由下面的内联脚本在 astro:page-load 时手动上报 -->
-    <script defer src={umamiScript} data-hash is:inline data-swup-ignore-script></script>
     <title>{pageTitle}</title>
     <script type="application/ld+json" set:html={jsonLd}></script>
     <script is:inline data-swup-ignore-script>
@@ -334,15 +328,6 @@ const photoCoverOn = photoCoverEnabled();
             requestAnimationFrame(() => requestAnimationFrame(() => {
                 document.documentElement.style.scrollBehavior = '';
             }));
-        });
-
-        // 4. 统计：swup 不会整页刷新，umami 的自动 PV 统计不会触发，这里补一次。
-        //    astro:page-load 只在真实访问时派发（首屏不派发），所以首屏不会重复计数。
-        document.addEventListener('astro:page-load', () => {
-            const url = window.location.pathname + window.location.search;
-            if (window.__momoUmamiUrl === url) return;
-            window.__momoUmamiUrl = url;
-            window.umami?.track?.();
         });
     </script>
 </head>

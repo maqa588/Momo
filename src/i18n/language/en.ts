@@ -7,6 +7,7 @@ const translation: Translation = {
         archive: "Archive",
         about: "About",
         friends: "Friends",
+        strophe: "Strophe",
     },
     cover: i18nConfig.translations["en"].Cover,
     toc: "Contents",

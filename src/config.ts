@@ -7,9 +7,9 @@ import type { FriendLink } from "./types/friend"
 import type { I18nConfig } from "./types/i18n"
 
 export const siteConfig: SiteConfig = {
-    title: "Momo", // Title of the site, used in the tab in the browser and in SEO
-    subTitle: "Blog", // Subtitle of the site
-    rootSiteUrl: "https://momo.motues.top", // Root URL of the site, used for generating absolute URLs for SEO and social sharing
+    title: "Maqa Blog", // Title of the site, used in the tab in the browser and in SEO
+    subTitle: "maqa的小屋", // Subtitle of the site
+    rootSiteUrl: "https://www.maqa.top", // Root URL of the site, used for generating absolute URLs for SEO and social sharing
 
     favicon: "/favicon/favicon.ico", // Path of the favicon, relative to the /public directory
 
@@ -24,7 +24,7 @@ export const siteConfig: SiteConfig = {
     comments: {
         enable: true, // Whether to enable comments
         platform: "default", // Comment platform, set "default" to use Momo-backend, also supports "twikoo"
-        backendUrl: "https://api-momo.motues.top" // Backend URL for comments
+        backendUrl: "https://api.maqa.top" // Backend URL for comments
     },
     theme: {
         AOS: true, // Whether to enable AOS (Animate On Scroll) for animations
@@ -56,10 +56,10 @@ export const siteConfig: SiteConfig = {
 
 export const profileConfig: ProfileConfig = {
     avatar: "assets/Motues.jpg", // Relative to the /src directory. Relative to the /public directory if it starts with '/'
-    name: "Motues", // Used in the footer of the blog
-    description: "Life is colorful!", // Used in SEO
-    indexPage: "https://www.motues.top", // The homepage, used in footer and SEO
-    startYear: 2024, // The year the site was created, used in the footer
+    name: "Spencer Maqa", // Used in the footer of the blog
+    description: "Stay Hungry, Stay Foolish", // Used in SEO
+    indexPage: "https://www.maqa.top", // The homepage, used in footer and SEO
+    startYear: 2014, // The year the site was created, used in the footer
 }
 
 export const licenseConfig: LicenseConfig = {
@@ -75,32 +75,36 @@ export const i18nConfig: I18nConfig = {
         "zh-cn": {
             Cover: {
                 title: {
-                    home: "欢迎来到 Momo 的博客",
+                    home: "欢迎来到Maqa的博客",
                     archive: "文章归档",
                     about: "关于",
                     friends: "友链",
+                    strophe: "Strophe 活字",
                 },
                 subTitle: {
-                    home: "生活多彩！",
+                    home: "愿公平与博爱永世不灭，用冰冷的理性温暖世界。",
                     archive: "共 {count} 篇文章", // {count} will be replaced with the total number of articles
                     about: "一个极简的Blog模板",
                     friends: "有趣的灵魂",
+                    strophe: "专为 Apple 平台打造的高性能、专业级字幕制作工具。",
                 }
             }
         },
         "en": {
             Cover: {
                 title: {
-                    home: "Welcome to Momo's Blog",
+                    home: "Welcome to Maqa's Blog",
                     archive: "Archive",
                     about: "About",
                     friends: "Friends",
+                    strophe: "Strophe",
                 },
                 subTitle: {
-                    home: "Life is colorful!",
+                    home: "Let justice and empathy prevail; let cold logic warm the world.",
                     archive: "Total of {count} articles",
                     about: "A minimalist blog template",
                     friends: "Interesting Souls",
+                    strophe: "A high-performance, professional-grade subtitle authoring tool built natively for Apple platforms.",
                 }
             }
         }
@@ -109,10 +113,10 @@ export const i18nConfig: I18nConfig = {
 
 export const friendLinkConfig: FriendLink[] = [
     {
-        name: 'Motues', // Name of the friend link
-        avatar: 'https://www.motues.top/avatar.jpg', // Avatar image of the friend link
-        url: 'https://www.motues.top', // URL of the friend link
-        description: 'Like River!' // Description of the friend link, set to an empty string if not needed
+        name: 'MirrorTree', // Name of the friend link
+        avatar: 'https://wiki.mirror.bearcabbage.top/images/logo.png', // Avatar image of the friend link
+        url: 'https://wiki.mirror.bearcabbage.top', // URL of the friend link
+        description: '棱镜树的小屋' // Description of the friend link, set to an empty string if not needed
     },
     {
         name: 'Astro',

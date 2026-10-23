@@ -1,24 +1,21 @@
 # Momo Configuration Guide
 
-## Website Information Configuration
+## Configuration files at a glance
 
-The primary configuration files for the website are `astro.config.mjs` and `src/config.ts`
+| File | Purpose |
+| --- | --- |
+| `src/config.ts` | **Main entry point**: site information, theme switches, profile, license, friend links, languages and the Cover text of every page |
+| `src/content.config.ts` | Schema of the article frontmatter (only needs changes when fields are added or modified) |
+| `src/i18n/` | UI translations (everything except the Cover text) |
+| `src/types/` | TypeScript types for the configuration above |
 
-### `astro.config.mjs`
+## `src/config.ts`
 
-* `site`: Website URL
-* `i18n`: Internationalization configuration
-    * `locale`: Supported languages
-    * `defaultLocale`: Default language
-* `markdown`
-    * `shikiConfig`: Code block styling. Refer to Astro's documentation [Shiki](https://docs.astro.build/en/guides/syntax-highlighting/#setting-a-default-shiki-theme)
-
-### `src/config.ts`
-
-#### `siteConfig`
+### `siteConfig`
 
 * `title`: Site title
-* `subTitle`: Site subtitle
+* `subTitle`: Site subtitle; **when left empty, the browser tab title (and the RSS title) shows `title` only**, without a dangling ` - ` separator
+* `rootSiteUrl`: Root URL of the site, used to generate absolute links for SEO and social sharing; `astro.config.mjs` uses it as `site`
 * `favicon`: Site icon
 * `pageSize`: Number of articles per page
 * `toc`
@@ -28,39 +25,66 @@ The primary configuration files for the website are `astro.config.mjs` and `src/
     * `enable`: Enable page navigation at the bottom of the blog
 * `comments`
     * `enable`: Enable comment feature
-    * `platform`: Comment platform
-    * `backendUrl`： Url of the backend
+    * `platform`: Comment platform, `default` uses Momo-backend, `twikoo` is also supported
+    * `backendUrl`: Url of the backend
 * `theme`
     * `AOS`: Enable AOS animations
-    * `LQIP`: Enable LQIP
-    * `PohotSwipe`: Enable PhotoSwipe
+    * `LQIP`: Enable LQIP (low-quality image placeholder)
+    * `PhotoSwipe`: Enable PhotoSwipe
+    * `imageCollage.enable`: Enable automatic image collage (consecutive images in the content are arranged into a grid)
+    * `imageCollage.maxColumns`: Max images per row in a collage (2 - 6, default 4); the actual number per row is chosen automatically from the image count, and the images of the last row always fill the whole row
+    * `postCard.imageMode`: Cover style of the article cards on the home page, `top` puts the image above the content, `background` uses it as the card background
+    * `photoCover.enable`: Enable the photo cover (first page of the home page: a full-screen photo as the background, with `Cover.title` and `Cover.subTitle` centered and enlarged on top of a black mask; scrolling down smoothly moves the title back to its own place, shrinks it to its normal size and returns it to the theme color. **Every other page** — later pagination pages, archive / about / friends and posts — gets a very faint version of the photo as its page background)
+    * `photoCover.image`: Path of the photo, relative to `public/` when it starts with `/`, otherwise relative to `src/` (e.g. `assets/cover.jpg`); an empty value is treated as disabled. **You don't need to prepare the blurred placeholder**: the build generates a tiny 32px-wide version of the photo and shows it while the full photo loads.
+    * `photoCover.mask`: Opacity of the black mask over the photo (0 - 1, default 0.5), keeps the white title readable and fades away as you scroll down; raise it to 0.6 - 0.7 for very bright photos (sunrises, skies)
+    * `overlayScrollbars.enable`: Replace the browser's default page scrollbar with [OverlayScrollbars](https://kingsora.github.io/OverlayScrollbars/) (overlay style, can auto-hide); when disabled the blog falls back to the native scrollbar styles in `scrollbar.css`
+    * `overlayScrollbars.autoHide`: When the scrollbar hides: `never` always visible, `scroll` only while scrolling, `move` while the pointer is over the page or the user scrolls, `leave` (default) hidden once the pointer leaves and scrolling stops
+    * `overlayScrollbars.size`: Scrollbar thickness in pixels (default 8); written to an inline CSS variable on `<html>`, so changing it takes effect immediately
+    * > Covered: the **page scrollbar and the search result list**. Code blocks, the TOC panel and the mobile nav strip keep the native scrollbar (styled in `src/styles/scrollbar.css`, hand-aligned to look like the overlay one)
+* `expressiveCode`
+    * `enable`: Enable [Expressive Code](https://expressive-code.com/) 
+    * `theme`: Shiki theme name of code blocks, e.g. `one-dark-pro` (default), `github-dark`, `vitesse-dark`; the same theme is used in light and dark mode
 
 :::tip
 For the backend project, refer to [Momo-backend](https://github.com/Motues/Momo-Backend). Ensure all configurations are completed as specified, particularly for cross-domain domains.
 :::
 
-#### `profileConfig`
+### `profileConfig`
 
-* `avatar`: Profile picture
-* `name`: Name
-* `description`: Description
-* `indexpage`: Profile homepage
+* `avatar`: Profile picture, relative to the `src/` directory; relative to `public/` when it starts with `/`
+* `name`: Name, shown in the footer
+* `description`: Description, used in SEO
+* `indexPage`: Profile homepage, shown in the footer
+* `startYear`: Year the site was created, used for the copyright year range in the footer
 
-#### `licenseConfig`
+### `licenseConfig`
 
 * `enable`: Enable license display at the end of articles
 * `name`: License name
 * `url`: License URL
 
-#### `friendLinkConfig`
+### `friendLinkConfig`
 
 * `name`: Friend link name
 * `avatar`: Friend link icon
 * `url`: Friend link URL
-* `description`: Friend link description
+* `description`: Friend link description, set to an empty string if not needed
 
-## Internationalization Configuration
+### `i18nConfig`
 
-Internationalization configuration files are located in the `src/i18n/` folder.
+* `defaultLanguage`: Default language, also used as `defaultLocale` in `astro.config.mjs` (the default language is not prefixed in URLs)
+* `supportedLanguages`: List of supported languages, also used as `locales` in `astro.config.mjs`
+* `translations`: **Cover text** for each language
+    * `translations["zh-cn"].Cover` / `translations["en"].Cover`
+    * `Cover.title`: Large title of each page — `home`, `archive`, `about`, `friends`
+    * `Cover.subTitle`: Subtitle of each page, same keys as above; `archive` supports the `{count}` placeholder, which is replaced with the total number of articles
 
-To modify the cover content for the homepage or other pages, edit the corresponding files within the `src/i18n/language` folder. Simply modify the `cover.title` and `cover.subtitle` fields as needed.
+## Internationalization (i18n)
+
+The i18n files live in `src/i18n/`:
+
+* `key.ts`: the `Translation` interface, the single source of truth for the translation structure
+* `language/zh-cn.ts`, `language/en.ts`: UI copy for each language; fields must match `Translation` one to one
+* `translation.ts`: `i18nit(lang)` returns a `t(key, params)` function with `{name}` style parameter substitution and a fallback to the default language
+
+**The Cover text of each page (`cover.title` / `cover.subTitle`) has moved into `i18nConfig.translations` in `src/config.ts`.** The files under `src/i18n/language/` simply reference it, so to change the title or subtitle of the home, archive, about or friends page, edit `src/config.ts` instead of the language files.

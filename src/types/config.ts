@@ -1,6 +1,7 @@
 export type SiteConfig = {
     title: string;
     subTitle: string;
+    rootSiteUrl?: string;
 
     favicon: string;
 
@@ -21,7 +22,28 @@ export type SiteConfig = {
         AOS: boolean;
         LQIP: boolean;
         PhotoSwipe: boolean;
-    }
+        imageCollage: {
+            enable: boolean;
+            maxColumns: number;
+        };
+        postCard: {
+            imageMode: "top" | "background"; 
+        };
+        photoCover: {
+            enable: boolean;
+            image: string;
+            mask: number;
+        };
+        overlayScrollbars: {
+            enable: boolean;
+            autoHide: "never" | "scroll" | "move" | "leave";
+            size: number;
+        };
+    };
+    expressiveCode: {
+        enable: boolean;
+        theme: string;
+    };
 }
 
 export type ProfileConfig = {

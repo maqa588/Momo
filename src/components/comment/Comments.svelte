@@ -1,11 +1,16 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { siteConfig } from '@/config.ts';
   import CommentItem from './CommentItem.svelte';
+  import EmojiPicker from './emoji/EmojiPicker.svelte';
+  import { getCachedEmojiSet, type EmojiSet } from './emoji/owo';
+  import { emojify } from './emoji/render';
+  import SilentVerify from './verify/SilentVerify.svelte';
   import i18nit from '../../i18n/translation.ts';
   import { parseMarkdown, validateMarkdown } from '@utils/markdown';
   import { fly } from 'svelte/transition';
-
+  import DOMPurify from 'dompurify';
+  import { notify } from '@utils/notify';
 
   export let postSlug: string;
   export let language: string = 'zh-cn';
@@ -30,16 +35,61 @@
   let placeholderContent = '';
   let placeholderUrl = '';
   let adminCommentKeyConfigured = false;
-  let adminEmailHash = '';
+  let adminEmailHashes: string[] = [];
+  let emojiEnabled = true;
+  let emojiCdnUrls: string[] = [];
+  let emojiSet: EmojiSet | null = null;
   let adminKey = '';
   let isAdminEmail = false;
 
-  $: if (email && adminEmailHash) {
-    sha256(email).then(hash => { isAdminEmail = hash === adminEmailHash; });
+  // 无感验证（Turnstile 风格）：默认关闭，由后端 verify_enabled 决定是否渲染
+  let verifyEnabled = false;
+  let verifyHoneypot = '';
+  let verifyTicket: string | null = null;
+  let verifyComponent: SilentVerify;
+
+  /** 把后端下发的字符串开关解析为布尔值 */
+  function parseBool(value: any): boolean {
+    return value === true || value === 'true';
+  }
+
+  $: if (email && adminEmailHashes.length > 0) {
+    sha256(email).then(hash => { isAdminEmail = adminEmailHashes.includes(hash); });
   } else {
     isAdminEmail = false;
   }
-  // 顶层评论表单数据
+
+  /**
+   * 管理员邮箱哈希列表：优先用 `admin_email_hashes` 数组（契约 1.8.0），
+   * 数组缺失/为空时回落到旧的单哈希 `admin_email_hash`，保证旧后端照常工作。
+   */
+  function resolveAdminEmailHashes(data: any): string[] {
+    const list = data?.admin_email_hashes;
+    if (Array.isArray(list)) {
+      const hashes = list.filter((hash) => typeof hash === 'string' && hash !== '');
+      if (hashes.length > 0) return hashes;
+    }
+    const legacy = data?.admin_email_hash;
+    return typeof legacy === 'string' && legacy !== '' ? [legacy] : [];
+  }
+
+  /**
+   * 表情来源地址列表：优先用 `emoji_cdn_urls` 数组（契约 v3），
+   * 数组缺失/为空时回落到旧的单地址 `emoji_cdn_url`，保证旧后端照常工作。
+   */
+  function resolveEmojiCdnUrls(data: any): string[] {
+    const list = data?.emoji_cdn_urls;
+    if (Array.isArray(list)) {
+      const urls = list
+        .filter((url) => typeof url === 'string')
+        .map((url) => url.trim())
+        .filter((url) => url !== '');
+      if (urls.length > 0) return urls;
+    }
+    const legacy = data?.emoji_cdn_url;
+    return typeof legacy === 'string' && legacy.trim() !== '' ? [legacy.trim()] : [];
+  }
+
   let author = '';
   let email = '';
   let url = '';
@@ -47,9 +97,11 @@
 
   // 防止重复提交
   let submitting = false;
+  let contentEl: HTMLTextAreaElement | undefined;
 
   // 当前正在回复的评论ID
   let replyingToId: number | null = null;
+  let replySubmittingId: number | null = null;
 
   let showPreview = false;
   let previewHtml = '';
@@ -100,13 +152,28 @@
     }
   }
 
+  /** 清除草稿；浏览器禁用站点存储时忽略异常，不能因此影响输入框清空 */
+  function clearDraft() {
+    try {
+      localStorage.removeItem(STORAGE_KEY_DRAFT);
+    } catch (e) {
+      console.warn('Failed to clear draft from localStorage:', e);
+    }
+  }
+
   // Auto-save user info and content draft on every change
   $: if (loaded) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ author, email, url }));
-    if (content) {
-      localStorage.setItem(STORAGE_KEY_DRAFT, content);
-    } else {
-      localStorage.removeItem(STORAGE_KEY_DRAFT);
+    // 存储被禁用（隐私模式 / 站点数据被屏蔽）时 setItem 会抛错，
+    // 这里必须吞掉，否则异常会中断本次渲染，导致输入框清空等更新不生效
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ author, email, url }));
+      if (content) {
+        localStorage.setItem(STORAGE_KEY_DRAFT, content);
+      } else {
+        localStorage.removeItem(STORAGE_KEY_DRAFT);
+      }
+    } catch (e) {
+      console.warn('Failed to persist comment draft:', e);
     }
   }
 
@@ -123,6 +190,31 @@
     return chars <= 2000 && words <= 1000;
   }
 
+   /**
+   * 表情是否可用：后端关闭表情（`emoji_enabled = "false"`）或地址列表为空时，
+   * 既不渲染表情按钮，也不水合、不拉取任何地址（`emoji_set` 视为空）。
+   *
+   * 注意这里用普通函数而不是直接读 `$:` 变量：`$:` 是**批量刷新**的，
+   * `loadComments` 里刚赋值就调用 `refreshEmojiHydration()` 时读到的还是旧值。
+   */
+  function emojiUsable(enabled: boolean, cdnUrls: string[]): boolean {
+    return enabled && cdnUrls.length > 0;
+  }
+
+  $: emojiAvailable = emojiUsable(emojiEnabled, emojiCdnUrls);
+
+  /** 短代码 → 图片地址；表情不可用时恒为 null（水合器只做跳过的空操作） */
+  $: emojiImages = emojiAvailable ? emojiSet?.images ?? null : null;
+
+  /**
+   * 首屏水合：**同步、零请求**，只用本地缓存（7 天 TTL，键是**整个地址列表**的 JSON）里的表情包。
+   * 访客只读评论时不会产生任何第三方请求，也不会请求本站表情接口；
+   * 缓存缺失/过期时图片表情暂时显示为 `:name:` 文本，打开一次面板后即恢复。
+   */
+  function refreshEmojiHydration() {
+    emojiSet = emojiUsable(emojiEnabled, emojiCdnUrls) ? getCachedEmojiSet({ cdnUrls: emojiCdnUrls }) : null;
+  }
+
   function countComments(comments: any[]): number {
     let count = 0;
     for (const c of comments) {
@@ -134,40 +226,82 @@
     return count;
   }
 
-  async function loadComments(loadMore = false) {
+  /**
+   * 把加载异常翻译成**单一语言**的提示文案。
+   */
+  function describeLoadError(err: any): string {
+    const status = typeof err?.status === 'number' ? err.status : null;
+    // 状态码是协议标识（各语言都原样保留），文案部分始终取自当前语言
+    if (status !== null) return `${t('comments.loadFailed')} (HTTP ${status})`;
+    return t('comments.networkError');
+  }
+
+  /**
+   * 拉取评论。
+   * @param loadMore 是否为「加载更多」（决定使用 loadingMore 还是 loading 状态）
+   * @param targetPage 目标页码（默认当前页）；成功后才会推进 page，保证失败可重试
+   * @param silent 静默刷新：不切换 loading 状态（列表不会整块被「正在加载评论...」顶掉），
+   *               仅在请求成功后替换列表数据。提交评论后的刷新走这条路径。
+   * @returns 是否成功
+   */
+  async function loadComments(loadMore = false, targetPage: number = page, silent = false): Promise<boolean> {
+    const showLoading = !silent;
     if (loadMore) {
       loadingMore = true;
-    } else {
+    } else if (showLoading) {
       loading = true;
     }
     try {
       const res = await fetch(
-        `${apiUrl}/api/comments?post_slug=${encodeURIComponent(postSlug)}&nested=true&page=${page}&limit=${limit}`
+        `${apiUrl}/api/comments?post_slug=${encodeURIComponent(postSlug)}&nested=true&page=${targetPage}&limit=${limit}`
       );
-      if (!res.ok) throw new Error(t('comments.loadFailed') || '加载失败');
+      // 只抛出 HTTP 状态，避免与渲染处的「加载失败」文案重复
+      if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
       const data = await res.json();
-      const newComments = data.data?.comments || [];
-      if (page === 1) {
+      const newComments = data?.data?.comments || [];
+      if (targetPage === 1) {
         comments = newComments;
       } else {
         comments = [...comments, ...newComments];
       }
-      hasMore = data.data.pagination.totalPage > page;
-      bloggerBadgeEnabled = data.data.blogger_badge_enabled === 'true';
-      bloggerBadgeText = data.data.blogger_badge_text || '';
-      placeholderName = data.data.placeholder_name || '';
-      placeholderEmail = data.data.placeholder_email || '';
-      placeholderContent = data.data.placeholder_content || '';
-      placeholderUrl = data.data.placeholder_url || '';
-      adminCommentKeyConfigured = data.data.admin_comment_key_configured === 'true';
-      adminEmailHash = data.data.admin_email_hash || '';
+      hasMore = (data?.data?.pagination?.totalPage || 0) > targetPage;
+      bloggerBadgeEnabled = data?.data?.blogger_badge_enabled === 'true';
+      bloggerBadgeText = data?.data?.blogger_badge_text || '';
+      placeholderName = data?.data?.placeholder_name || '';
+      placeholderEmail = data?.data?.placeholder_email || '';
+      placeholderContent = data?.data?.placeholder_content || '';
+      placeholderUrl = data?.data?.placeholder_url || '';
+      adminCommentKeyConfigured = data?.data?.admin_comment_key_configured === 'true';
+      adminEmailHashes = resolveAdminEmailHashes(data?.data);
+      emojiEnabled = data?.data?.emoji_enabled !== 'false';
+      emojiCdnUrls = resolveEmojiCdnUrls(data?.data);
       if (!adminCommentKeyConfigured) adminKey = '';
+      verifyEnabled = parseBool(data?.data?.verify_enabled);
+      verifyHoneypot = data?.data?.verify_honeypot || '';
+      // 成功后必须重置错误态：否则一次失败会让评论区在本次会话内再也不显示
+      error = '';
+      page = targetPage;
+      refreshEmojiHydration();
+      return true;
     } catch (err: any) {
-      error = err.message;
+      // 静默刷新失败时保留已渲染的列表与原有错误态，不把界面切成错误页
+      // 错误态只保存**当前语言**的文案：绝不把浏览器抛出的英文原文（Failed to fetch 等）
+      // 拼在中文提示后面，否则会出现中英文混排
+      if (!silent) error = describeLoadError(err);
+      return false;
     } finally {
-      if (loadMore) loadingMore = false;
-      else loading = false;
+      if (loadMore) {
+        loadingMore = false;
+      } else if (showLoading) {
+        loading = false;
+      }
     }
+  }
+
+  /** 加载下一页：只有请求成功才推进页码，失败时保持原页码可重试 */
+  async function loadMoreComments() {
+    if (loadingMore) return;
+    await loadComments(true, page + 1);
   }
 
   async function submitComment(parentId: number | null = null, replyData: any = null) {
@@ -193,19 +327,22 @@
     }
 
     if (!submitAuthor || !submitEmail || !submitContent) {
-      alert(t('comments.fillRequired') || '请填写昵称、邮箱和评论内容');
+      notify(t('comments.fillRequired') || '请填写昵称、邮箱和评论内容');
       return;
     }
 
     // 检查字数限制
     if (!isContentWithinLimit(submitContent)) {
-      alert(t('comments.contentTooLong') || '评论内容超出限制：不超过2000汉字或1000单词');
+      notify(t('comments.contentTooLong') || '评论内容超出限制：不超过2000汉字或1000单词');
       return;
     }
 
     // 只有在提交顶层评论时才设置 submitting 状态
     if (!parentId) {
       submitting = true;
+    } else {
+      // 回复表单的提交状态由父组件统一管理，避免子组件状态残留导致按钮被永久禁用
+      replySubmittingId = parentId;
     }
     
     try {
@@ -222,36 +359,72 @@
           post_url: window.location.href, // 添加当前页面的URL
           post_title: postTitle,
           admin_key: submitAdminKey || undefined,
+          verify_ticket: verifyTicket || undefined,
         }),
       });
-      const data = await res.json();
-      alert(data.message || t('comments.submitSuccess') || '提交成功');
-      
+      const data = await res.json().catch(() => null);
+
+      // 人机验证票据失效：重置状态并让验证框重新验证（不清空输入，用户可直接重试）
+      if (res.status === 403 && (data?.reason === 'VERIFY_REQUIRED' || data?.code === 'VERIFY_REQUIRED')) {
+        verifyTicket = null;
+        verifyComponent?.retry();
+        notify(t('comments.verifyFailed') + '，' + t('comments.verifyRetry'));
+        return;
+      }
+
+      // 只有真正提交成功才清空输入框；失败时保留用户已输入的内容，避免丢失
+      const succeeded = res.ok && (data?.code === undefined || data.code === 200);
+      if (!succeeded) {
+        notify(data?.message || t('comments.submitFailed'));
+        return;
+      }
+
       // 重置表单
       if (!replyData) {
         content = '';
         // 保存用户信息到本地存储
-        localStorage.removeItem(STORAGE_KEY_DRAFT);
+        previewHtml = '';
+        markdownWarnings = [];
+        showPreview = false;
+        clearDraft();
         saveUserInfoToStorage();
       }
       replyingToId = null;
+
+      if (data?.message && data.message.includes('Verification email sent')) {
+        notify(t('comments.submitSuccess') + ' ' + t('comments.verificationRequired'));
+      } else {
+        notify(data?.message || t('comments.submitSuccess'));
+      }
       
       // 重新加载评论
-      await loadComments();
+      await loadComments(false, 1, true);
     } catch (err) {
-      alert(t('comments.submitFailed') || '提交失败，请稍后再试');
+      notify(t('comments.submitFailed') || '提交失败，请稍后再试');
     } finally {
       // 只有在提交顶层评论时才重置 submitting 状态
       if (!parentId) {
         submitting = false;
+      } else if (replySubmittingId === parentId) {
+        replySubmittingId = null;
       }
     }
   }
 
-  // 删除评论后的处理函数
-  async function handleCommentDelete(e: CustomEvent) {
-    // 重新加载评论以反映删除
-    await loadComments();
+  /** 把表情插入到输入框光标处（没有输入框时追加到末尾），并保持焦点与光标位置 */
+  async function insertEmoji(text: string) {
+    const el = contentEl;
+    if (!el) {
+      content += text;
+      return;
+    }
+    const start = el.selectionStart ?? content.length;
+    const end = el.selectionEnd ?? start;
+    content = `${content.slice(0, start)}${text}${content.slice(end)}`;
+    await tick();
+    const position = start + text.length;
+    el.focus();
+    el.setSelectionRange(position, position);
   }
 
   function setReplyingTo(id: number | null) {
@@ -267,7 +440,7 @@
   });
 </script>
 
-<div class="mt-4 max-w-3xl mx-auto border-t border-[var(--button-border-color)]" id="comments">
+<div class="comment-container mt-4 max-w-3xl mx-auto border-t border-[var(--button-border-color)]" id="comments">
   <!-- <div class="my-6 border border-[var(--text-color)]/70"></div> -->
   <!-- 评论输入 -->
   <div data-aos="fade-up" class="mt-4">
@@ -291,20 +464,22 @@
 
         {#if adminCommentKeyConfigured && isAdminEmail}
           <div>
-            <label for="admin-key" class="block text-sm text-[var(--text-color)] mb-1">管理员验证密钥<span class="text-red-500">*</span></label>
-            <input id="admin-key" type="password" placeholder="请输入管理员评论密钥" bind:value={adminKey}
+            <label for="admin-key" class="block text-sm text-[var(--text-color)] mb-1">{t('comments.adminKey')}<span class="text-red-500">*</span></label>
+            <input id="admin-key" type="password" placeholder={t('comments.adminKeyPlaceholder')} bind:value={adminKey}
               class="rounded w-full text-[var(--text-color)] border border-[var(--button-border-color)] focus:outline-none focus:border-[var(--link-color)] text-sm p-2" />
           </div>
         {/if}
       </div>
 
-       <div>
+       <div class="mb-2">
         {#if showPreview}
-          <div class="rounded border text-[var(--text-color)] border-[var(--button-border-color)] p-3 min-h-[100px] text-sm leading-relaxed comment-preview">
+          <div
+            class="rounded border text-[var(--text-color)] border-[var(--button-border-color)] p-3 min-h-[100px] text-sm leading-relaxed comment-preview"
+            use:emojify={{ images: emojiImages, html: content }}>
             {#if content.trim() === ''}
               <p>{t('comments.preview') || '预览'}</p>
             {:else}
-              <div>{@html previewHtml}</div>
+              <div>{@html DOMPurify.sanitize(previewHtml)}</div>
             {/if}
           </div>
           {#if markdownWarnings.length > 0}
@@ -317,6 +492,7 @@
         {:else}
           <textarea placeholder={placeholderContent || t('comments.welcome')}
             class="rounded w-full border text-[var(--text-color)] border-[var(--button-border-color)] focus:outline-none focus:border-[var(--link-color)] text-sm p-3 min-h-[100px]"
+            bind:this={contentEl}
             bind:value={content}></textarea>
         {/if}
 
@@ -327,15 +503,37 @@
         </div>
       </div>
 
-      <div class="flex justify-end gap-3">
-      <button type="button" on:click={togglePreview}
-          class="rounded px-4 py-2 text-sm font-medium text-[var(--text-color)] border border-[var(--button-border-color)] hover:bg-[var(--button-hover-color)]">
-          {showPreview ? t('comments.write') : t('comments.preview')}
-        </button>
-        <button type="submit" disabled={submitting || !isContentWithinLimit(content)}
-          class="rounded px-4 py-2 text-sm font-medium text-[var(--text-color)] border border-[var(--button-border-color)] hover:bg-[var(--button-hover-color)] disabled:opacity-50">
-          {submitting ? t('comments.sending') : t('comments.send')}
-        </button>
+      <div class="relative flex flex-wrap justify-between items-center gap-3">
+        <!-- 表情按钮固定在输入框下方左侧；后端关闭表情或地址列表为空时整体不渲染 -->
+        {#if emojiAvailable}
+          <EmojiPicker {language} cdnUrls={emojiCdnUrls} disabled={showPreview}
+            bind:emojiSet onPick={insertEmoji} />
+        {/if}
+
+        <div class="ml-auto flex flex-wrap items-center justify-end gap-3">
+          {#if verifyEnabled}
+            <SilentVerify
+              bind:this={verifyComponent}
+              {apiUrl}
+              {postSlug}
+              {language}
+              honeypotField={verifyHoneypot}
+              onTicket={(ticket) => (verifyTicket = ticket)}
+            />
+          {/if}
+          <button
+            type="button"
+            on:click={togglePreview}
+            disabled={!showPreview && !content.trim()}
+            class="rounded px-4 py-2 text-sm font-medium text-[var(--text-color)] border border-[var(--button-border-color)] hover:bg-[var(--button-hover-bg-color)] disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {showPreview ? t('comments.write') : t('comments.preview')}
+          </button>
+          <button type="submit" disabled={submitting || !isContentWithinLimit(content) || (verifyEnabled && verifyTicket === null)}
+            class="rounded px-4 py-2 text-sm font-medium text-[var(--text-color)] border border-[var(--button-border-color)] hover:bg-[var(--button-hover-bg-color)] disabled:opacity-50">
+            {submitting ? t('comments.sending') : t('comments.send')}
+          </button>
+        </div>
       </div>
     </form>
   </div>
@@ -343,25 +541,36 @@
   <!-- 评论区 -->
   <div class="" id="comments-content">
     {#if !loadingMore && loading}
-      <p data-aos="fade-up" class="text-[var(--text-color)] text-center">{t('comments.loading') || '正在加载评论...'}</p>
+      <div data-aos="fade-up" data-test="comments-loading"
+        class="flex flex-col items-center justify-center gap-3 py-10 text-center">
+        <svg class="animate-spin h-6 w-6 text-[var(--text-color)]/70" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+        </svg>
+        <p class="text-sm text-[var(--text-color)]/80">{t('comments.loading') || '正在加载评论...'}</p>
+      </div>
     {:else if error}
-      <p data-aos="fade-up" class="text-red-500 text-center">{t('comments.loadFailed') || '加载失败：'}{error}</p>
+      <div data-aos="fade-up" data-test="comments-error"
+        class="flex flex-col items-center justify-center gap-3 py-10 text-center">
+        <p class="text-sm text-red-500" data-test="comments-error-text">{error}</p>
+      </div>
     {:else}
-      <h4 data-aos="fade-up" class="text-[var(--text-color)] text-base font-semibold mb-4">{countComments(comments)} {t('comments.comments')}</h4>
+      <h4 data-aos="fade-up" class="text-[var(--text-color)] text-base font-semibold mt-6 mb-4">{countComments(comments)} {t('comments.comments')}</h4>
 
       <div class="space-y-6">
         {#each comments as c}
           <div in:fly={{ y: 24, duration: 400, opacity: 0 }}>
-            <CommentItem {c} {postSlug} {author} {email} {url} {language}
-              {bloggerBadgeEnabled} {bloggerBadgeText}
-              {adminCommentKeyConfigured} {adminEmailHash}
-              on:reply={(e) => setReplyingTo(e.detail)} 
+            <CommentItem {c} {postSlug} {author} {email} {url} {language} {apiUrl}
+              {bloggerBadgeEnabled} {bloggerBadgeText} {adminCommentKeyConfigured} {adminEmailHashes}
+              emojiImages={emojiImages} {emojiCdnUrls} {emojiEnabled}
+              on:emojiSetChange={(e) => (emojiSet = e.detail)}
+              on:reply={(e) => setReplyingTo(e.detail)}
               on:cancel={() => setReplyingTo(null)}
               on:submit={async (e) => {
                 await submitComment(e.detail.parentId, e.detail);
               }}
-              on:delete={handleCommentDelete}
               replyingToId={replyingToId}
+              replySubmittingId={replySubmittingId}
               on:userInfoChange={(e) => {
                 author = e.detail.author;
                 email = e.detail.email;
@@ -373,9 +582,9 @@
 
       {#if hasMore}
         <div class="flex justify-center mt-8">
-          <button on:click={() => { page++; loadComments(true); }}
+          <button on:click={loadMoreComments}
             disabled={loadingMore}
-            class="px-6 py-2.5 rounded-lg border border-[var(--button-border-color)] text-sm font-medium text-[var(--text-color)] bg-transparent hover:bg-[var(--button-hover-color)] hover:border-[var(--link-color)] transition-all duration-300 ease-in-out disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2">
+            class="px-6 py-2.5 w-full text-sm font-medium text-[var(--text-color)] bg-transparent hover:bg-[var(--button-hover-color)] active:bg-[var(--button-hover-color)] transition-colors duration-300 ease-in-out disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2">
             {#if loadingMore}
               <svg class="animate-spin h-4 w-4 text-[var(--text-color)]" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                 <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>

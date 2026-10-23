@@ -1,4 +1,5 @@
 import type { Translation } from "@i18n/key";
+import { i18nConfig } from "../../config"
 
 const translation: Translation = {
     header: {
@@ -8,22 +9,7 @@ const translation: Translation = {
         friends: "友链",
         strophe: "活字",
     },
-    cover: {
-        title: {
-            home: "欢迎来到Maqa的博客",
-            archive: "文章归档",
-            about: "关于",
-            friends: "友链",
-            strophe: "Strophe 活字",
-        },
-        subTitle: {
-            home: "愿公平与博爱永世不灭，用冰冷的理性温暖世界。",
-            archive: "共 {count} 篇文章",
-            about: "一个极简的Blog模板",
-            friends: "有趣的灵魂",
-            strophe: "专为 Apple 平台打造的高性能、专业级字幕制作工具。",
-        }
-    },
+    cover: i18nConfig.translations["zh-cn"].Cover,
     toc: "目录",
     category: "分类",
     pageNavigation: {
@@ -38,6 +24,7 @@ const translation: Translation = {
         meun: "菜单",
         toc: "目录",
         backToComments: "前往评论区",
+        scrollDown: "向下滚动查看文章",
     },
     search: {
         placeholder: "输入关键词开始搜索",
@@ -74,6 +61,7 @@ const translation: Translation = {
         loadMore: "加载更多",
         loading: "正在加载评论...",
         loadFailed: "加载失败",
+        networkError: "加载失败，请检查网络连接后重试",
         submitSuccess: "提交成功",
         submitFailed: "提交失败，请稍后再试",
         verificationRequired: "邮箱需要认证，请查收验证邮件",
@@ -101,6 +89,25 @@ const translation: Translation = {
         list: "列表",
         showMoreReplies: "查看剩余回复",
         collapseReplies: "收起回复",
+        verifying: "验证中...",
+        verifySuccess: "验证成功",
+        verifyFailed: "验证失败",
+        verifyRetry: "点击重试",
+        verifyUnsupported: "浏览器版本过低，不支持验证",
+        verifyBackendOutdated: "验证服务版本过旧，请联系博主升级",
+        verifyDomainBlocked: "当前域名未通过验证，请在本站页面内评论",
+        adminKey: "管理员验证密钥",
+        adminKeyPlaceholder: "请输入管理员评论密钥",
+        emoji: "表情",
+        emojiPanel: "表情面板",
+        emojiLoading: "正在加载表情...",
+        emojiLoadFailed: "表情加载失败",
+        emojiRetry: "重试",
+        emojiEmpty: "暂无可用的表情",
+        emojiStale: "表情来自本地缓存，点击重试",
+        emojiPartial: "部分来源加载失败（可重试）",
+        emojiClose: "关闭表情面板",
+        linkDormantTip: "该评论已经休眠，暂时无法由本站跳转访问",
     },
     langNote: {
         note: "注意：",

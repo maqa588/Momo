@@ -1,12 +1,12 @@
 ---
-import { blogCoverUrl} from '@utils/url-utils'
+import { blogCoverUrl} from '@utils/urlUtils'
 import PostCard from '@components/PostCard.astro';
-import type { BlogEntryWithLocaleStatus } from '@utils/content-utils';
+import type { CollectionEntry } from 'astro:content';
 
 const { page } = Astro.props;
 
 ---
-{page.data.map((entry: BlogEntryWithLocaleStatus) => (
+{page.data.map((entry: CollectionEntry<"blog">, index: number) => (
         <PostCard 
             entry={entry}
             title={entry.data.title} 
@@ -14,6 +14,9 @@ const { page } = Astro.props;
             image={blogCoverUrl(entry.data.image, entry.id)}
             pubDate={entry.data.pubDate}
             url={entry.id} 
-            fallback={entry.isFallback}>
+            fallback={entry.isFallback}
+            priority={index === 0}
+            delay={Math.min(index, 5) * 50}
+        >
         </PostCard>
 ))}

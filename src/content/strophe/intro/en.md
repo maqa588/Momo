@@ -11,7 +11,7 @@ slugId: momo/strophe/intro
 **Strophe** is a high-performance, professional-grade subtitle authoring tool
 built natively for Apple platforms. It combines modern **Liquid Glass** design
 aesthetics with industrial-grade audio/video processing technology, delivering
-an ultra-smooth subtitling experience for creators.
+an native-smooth, subtitling experience for creators.
 
 ![Strophe](./strophe.webp "Strophe Logo")
 

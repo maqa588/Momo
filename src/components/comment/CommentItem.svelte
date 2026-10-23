@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { createEventDispatcher } from 'svelte';
-  import { onMount } from 'svelte';
+  import { createEventDispatcher, onMount, tick } from 'svelte';
+  import EmojiPicker from './emoji/EmojiPicker.svelte';
+  import { emojify } from './emoji/render';
+  import type { EmojiSet } from './emoji/owo';
   import { slide } from 'svelte/transition';
   import DOMPurify from 'dompurify';
   // 👇 自引用，递归必须这样导入
@@ -8,6 +10,7 @@
   import i18nit from '../../i18n/translation.ts';
   import { parseMarkdown, validateMarkdown } from '@utils/markdown';
   import { siteConfig } from '@/config.ts';
+  import { notify } from '@utils/notify';
   import { formatFullDate } from '@/utils/time';
 
   export let c: any;
@@ -20,12 +23,18 @@
   export let bloggerBadgeEnabled: boolean = false;
   export let bloggerBadgeText: string = '博主';
   export let adminCommentKeyConfigured: boolean = false;
+  export let adminEmailHashes: string[] = [];
   export let adminEmailHash: string = '';
+  export let emojiImages: Map<string, string> | null = null;
+  export let emojiCdnUrls: string[] = [];
+  export let emojiCdnUrl: string = '';
+  export let emojiEnabled: boolean = true;
 
   export let depth: number = 0; // 记录评论的层级，顶层为 0
   export let isFlattened: boolean = false; // 是否处于移动端被“拍平”的状态
   export let parentAuthorName: string = ''; // 记录它在回复谁（移动端拍平后使用）
   export let parentCommentId: string | number | null = null; // 用于锚点跳转的父评论 ID
+  export let replySubmittingId: number | null = null;
 
   let isMobile = false;
  
@@ -56,14 +65,48 @@
   let replyAdminKey = '';
   
   // 防止重复提交 - 每个回复表单独立的状态
-  let replySubmitting = false;
   let replyShowPreview = false;
   let replyPreviewHtml = '';
   let replyMarkdownWarnings: string[] = [];
+  let replyContentEl: HTMLTextAreaElement | undefined;
+  let replyEmojiSet: EmojiSet | null = null;
+
+  $: replyEmojiImages = replyEmojiSet?.images ?? emojiImages;
+
+  /** 把表情插入回复输入框的光标处 */
+  async function insertReplyEmoji(text: string) {
+    const el = replyContentEl;
+    if (!el) {
+      replyContent += text;
+      return;
+    }
+    const start = el.selectionStart ?? replyContent.length;
+    const end = el.selectionEnd ?? start;
+    replyContent = `${replyContent.slice(0, start)}${text}${replyContent.slice(end)}`;
+    await tick();
+    const position = start + text.length;
+    el.focus();
+    el.setSelectionRange(position, position);
+  }
+
+  // 提交中状态由父组件维护，避免子组件状态残留导致回复按钮被永久禁用
+  $: isReplySubmitting = replySubmittingId === c.id;
+
+  // 回复表单被父组件关闭（提交成功或切换到其他评论）后清空内容
+  $: if (replyingToId !== c.id && (replyContent || replyAdminKey || replyShowPreview)) {
+    replyContent = '';
+    replyAdminKey = '';
+    replyShowPreview = false;
+    replyPreviewHtml = '';
+    replyMarkdownWarnings = [];
+  }
+
+  $: adminHashList = adminEmailHashes.length > 0 ? adminEmailHashes : (adminEmailHash ? [adminEmailHash] : []);
+  $: emojiUrlList = emojiCdnUrls.length > 0 ? emojiCdnUrls : (emojiCdnUrl ? [emojiCdnUrl] : []);
 
   $: isAdminEmail = false;
-  $: if (email && adminEmailHash) {
-    sha256(email).then(hash => { isAdminEmail = hash === adminEmailHash; });
+  $: if (email && adminHashList.length > 0) {
+    sha256(email).then(hash => { isAdminEmail = adminHashList.includes(hash); });
   } else {
     isAdminEmail = false;
   }
@@ -76,6 +119,9 @@
   }
 
   function toggleReplyPreview() {
+    // 内容为空时不允许切换预览
+    if (!replyContent.trim()) return;
+
     if (!replyShowPreview) {
       replyPreviewHtml = parseMarkdown(replyContent);
       replyMarkdownWarnings = validateMarkdown(replyContent);
@@ -85,7 +131,88 @@
   
   const dispatch = createEventDispatcher();
   
+  // 回复框里的表情面板加载出完整集合后，冒泡给 Comments，让整页评论一起水合
+  // （放在 dispatch 声明之后，避免依赖 TDZ 顺序）
+  $: if (replyEmojiSet) dispatch('emojiSetChange', replyEmojiSet);
+
   const avatarUrl = c.avatar;
+
+  /**
+   * 渲染前校验作者链接的协议：仅放行 http/https/mailto（含相对路径）。
+   * 历史数据中的 javascript: / data: 链接若直接渲染为 href，
+   * 点击后会在宿主页面执行脚本。
+   */
+  function safeUrl(value: any): string {
+    if (!value || typeof value !== 'string') return '';
+    try {
+      const url = new URL(value, window.location.origin);
+      if (url.protocol === 'http:' || url.protocol === 'https:' || url.protocol === 'mailto:') {
+        return value;
+      }
+      return '';
+    } catch {
+      return '';
+    }
+  }
+
+  $: commentUrl = safeUrl(c.url);
+
+  /**
+   * 休眠链接（doc/link_security.md 第 2.3 节）：`urlDormant === true` 且确实有可跳转的
+   * 个人网址时，昵称与头像不再渲染成 `<a>`，点击只在昵称旁弹一个**小浮窗**告知
+   * 「该评论已经休眠，暂时无法由本站跳转访问」——没有任何继续访问的入口
+   * （管理员可在后台人工确认该链接安全，确认期内不再休眠）。
+   *
+   * 功能关闭 / 该评论没有网址 / 网址不安全（协议被拦）时 `urlDormant` 恒为 false，
+   * 行为与以前完全一致（普通 `<a>`）。
+   */
+  $: isDormantUrl = c?.urlDormant === true && commentUrl !== '';
+
+  /** 浮窗是否打开；位置按触发元素的实时位置算（见 toggleDormantTip） */
+  let showDormantTip = false;
+  let dormantTipStyle = '';
+  let dormantTipEl: HTMLElement | null = null;
+
+  /**
+   * 用 `position: fixed` + 实测坐标而不是 `absolute`：嵌套回复外面套了 `overflow-hidden`
+   * 的容器，absolute 浮窗会被裁掉，fixed 不受其影响（祖先没有 transform/filter）。
+   */
+  function toggleDormantTip(event: MouseEvent) {
+    if (showDormantTip) {
+      showDormantTip = false;
+      return;
+    }
+    const trigger = event.currentTarget as HTMLElement | null;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    // 右侧留 8px 边距，避免窄屏上浮窗跑出视口
+    const maxLeft = Math.max(8, (window.innerWidth || 0) - 288);
+    const left = Math.min(Math.max(8, rect.left), maxLeft);
+    dormantTipStyle = `left: ${left}px; top: ${rect.bottom + 6}px;`;
+    showDormantTip = true;
+  }
+
+  function closeDormantTip() {
+    showDormantTip = false;
+  }
+
+  /** 点浮窗与触发元素之外关闭（触发元素自己负责 toggle，这里跳过） */
+  function handleDormantWindowClick(event: MouseEvent) {
+    if (!showDormantTip) return;
+    const target = event.target as Node | null;
+    if (dormantTipEl && target && dormantTipEl.contains(target)) return;
+    if (target instanceof Element && target.closest('[data-dormant-trigger]')) return;
+    closeDormantTip();
+  }
+
+  function handleDormantKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape') closeDormantTip();
+  }
+
+  /** 滚动/改窗口大小时浮窗会与昵称脱位，直接关掉最不容易出错 */
+  function handleDormantViewportChange() {
+    if (showDormantTip) closeDormantTip();
+  }
 
   // 计算内容字数
   function getWordCount(text: string): { chars: number; words: number } {
@@ -150,8 +277,14 @@
 </script>
 
 <div id="comment-{c.id}" data-aos="fade-up" class="flex gap-2 md:gap-3 w-full max-w-full">
-  {#if c.url}
-  <a href={c.url} target="_blank" rel="noopener noreferrer" class="w-10 h-10 shrink-0">
+  {#if isDormantUrl}
+  <button type="button" class="w-10 h-10 shrink-0" data-test="link-dormant-avatar" data-dormant-trigger
+    title={t('comments.linkDormantTip')} aria-label={t('comments.linkDormantTip')} aria-expanded={showDormantTip}
+    on:click={toggleDormantTip}>
+    <img src={avatarUrl} alt="avatar" class="w-10 h-10 rounded-full object-cover"/>
+  </button>
+  {:else if commentUrl}
+  <a href={commentUrl} target="_blank" rel="noopener noreferrer" class="w-10 h-10 shrink-0">
     <img src={avatarUrl} alt="avatar" class="w-10 h-10 rounded-full object-cover"/>
   </a>
   {:else}
@@ -160,8 +293,16 @@
 
   <div class="flex-1 min-w-0">
     <div class="flex items-center flex-wrap gap-x-2 gap-y-1">
-      {#if c.url}
-        <a href={c.url} target="_blank" rel="noopener noreferrer" class="font-semibold text-[var(--text-color)] hover:text-[var(--link-color)] transition-colors">
+      {#if isDormantUrl}
+        <!-- 徽章已移除：休眠状态改为「点昵称弹小浮窗」告知，不再额外占位 -->
+        <button type="button" data-test="link-dormant-author" data-dormant-trigger
+          class="font-semibold text-[var(--text-color)] hover:text-[var(--link-color)] transition-colors"
+          title={t('comments.linkDormantTip')} aria-expanded={showDormantTip}
+          on:click={toggleDormantTip}>
+          {c.author}
+        </button>
+      {:else if commentUrl}
+        <a href={commentUrl} target="_blank" rel="noopener noreferrer" class="font-semibold text-[var(--text-color)] hover:text-[var(--link-color)] transition-colors">
           {c.author}
         </a>
       {:else}
@@ -201,7 +342,8 @@
       <span class="text-sm text-[var(--text-color-70)]">{formatFullDate(new Date(c.pubDate), language)}</span>
     </div>
 
-    <div class="text-[var(--text-color)] mt-1 leading-relaxed w-full max-w-full min-w-0 text-sm comment-markdown">
+    <div class="text-[var(--text-color)] mt-1 leading-relaxed w-full max-w-full min-w-0 text-sm comment-content"
+      use:emojify={{ images: emojiImages, html: c.contentHtml }}>
       {#if c.contentHtml && typeof c.contentHtml === 'string' && isValidHtml(c.contentHtml)}
         <div class="break-words w-full max-w-full">{@html DOMPurify.sanitize(c.contentHtml)}</div>
       {:else if c.contentText && typeof c.contentText === 'string' && c.contentText.trim() !== ''}
@@ -234,20 +376,19 @@
     {#if replyingToId === c.id}
       <div transition:slide={{ duration: 300 }} class="mt-4 pl-4 border-l-2 border-gray-200">
         <form on:submit|preventDefault={() => {
-          if (replySubmitting) return;
+          if (isReplySubmitting) return;
           
           if (!replyAuthor || !replyEmail || !replyContent) {
-            alert(t('comments.fillRequired') || '请填写昵称、邮箱和评论内容');
+            notify(t('comments.fillRequired') || '请填写昵称、邮箱和评论内容');
             return;
           }
 
           // 检查字数限制
           if (!isContentWithinLimit(replyContent)) {
-            alert(t('comments.contentTooLong') || '评论内容超出限制：不超过2000汉字或1000单词');
+            notify(t('comments.contentTooLong') || '评论内容超出限制：不超过2000汉字或1000单词');
             return;
           }
           
-          replySubmitting = true;
           dispatch('submit', {
             parentId: c.id,
             author: replyAuthor,
@@ -257,8 +398,6 @@
             post_url: window.location.href,
             admin_key: replyAdminKey || undefined,
           });
-          replyContent = '';
-          replyAdminKey = '';
         }} class="space-y-3">
           <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
             <div>
@@ -283,19 +422,20 @@
 
           {#if adminCommentKeyConfigured && isAdminEmail}
             <div>
-              <label for="reply-admin-key-{c.id}" class="block text-xs text-[var(--text-color)] mb-1">管理员验证密钥<span class="text-red-500">*</span></label>
-              <input id="reply-admin-key-{c.id}" type="password" placeholder="请输入管理员评论密钥" bind:value={replyAdminKey}
+              <label for="reply-admin-key-{c.id}" class="block text-xs text-[var(--text-color)] mb-1">{t('comments.adminKey')}<span class="text-red-500">*</span></label>
+              <input id="reply-admin-key-{c.id}" type="password" placeholder={t('comments.adminKeyPlaceholder')} bind:value={replyAdminKey}
                 class="rounded w-full text-[var(--text-color)] border border-[var(--button-border-color)] focus:outline-none focus:border-[var(--link-color)] text-sm py-1 px-2" />
             </div>
           {/if}
 
-          <div>
+          <div class="mb-2">
             {#if replyShowPreview}
-              <div class="rounded border text-[var(--text-color)] border-[var(--button-border-color)] p-2 min-h-[80px] text-sm leading-relaxed comment-markdown">
+              <div class="rounded border text-[var(--text-color)] border-[var(--button-border-color)] p-2 min-h-[80px] text-sm leading-relaxed comment-content"
+                use:emojify={{ images: replyEmojiImages, html: replyContent }}>
                 {#if replyContent.trim() === ''}
                   <p>{t('comments.preview') || '预览'}</p>
                 {:else}
-                  <div>{@html replyPreviewHtml}</div>
+                  <div>{@html DOMPurify.sanitize(replyPreviewHtml)}</div>
                 {/if}
               </div>
               {#if replyMarkdownWarnings.length > 0}
@@ -308,6 +448,7 @@
             {:else}
               <textarea placeholder={t('comments.replyPlaceholder') || "写下你的回复..."}
                 class="rounded w-full border text-[var(--text-color)] border-[var(--button-border-color)] focus:outline-none focus:border-[var(--link-color)] text-sm p-2 min-h-[80px]"
+                bind:this={replyContentEl}
                 bind:value={replyContent}></textarea>
             {/if}
             <div class="text-right text-xs text-[var(--text-color)]/70 mt-1">
@@ -317,20 +458,27 @@
             </div>
           </div>
 
-          <div class="flex justify-end gap-2">
+          <div class="flex flex-wrap justify-between items-center gap-2 mt-2">
+            {#if emojiEnabled && emojiUrlList.length > 0}
+              <EmojiPicker {language} cdnUrls={emojiUrlList} disabled={replyShowPreview}
+                bind:emojiSet={replyEmojiSet}
+                onPick={insertReplyEmoji} />
+            {/if}
+            <div class="flex flex-wrap justify-end gap-2">
             <button type="button" on:click={toggleReplyPreview}
-              class="rounded px-3 py-1 text-sm text-[var(--text-color)] border border-[var(--button-border-color)] hover:bg-[var(--button-hover-color)]">
+              disabled={!replyContent.trim()}
+              class="rounded px-3 py-1 text-sm text-[var(--text-color)] border border-[var(--button-border-color)] hover:bg-[var(--button-hover-bg-color)] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent">
               {replyShowPreview ? (t('comments.write') || '撰写') : (t('comments.preview') || '预览')}
             </button>
             <button type="button" on:click={() => {
               dispatch('cancel');
-              replySubmitting = false;
-            }} class="rounded px-3 py-1 text-sm text-[var(--text-color)] border border-[var(--button-border-color)] hover:bg-[var(--button-hover-color)]">
+            }} class="rounded px-3 py-1 text-sm text-[var(--text-color)] border border-[var(--button-border-color)] hover:bg-[var(--button-hover-bg-color)]">
               {t('comments.cancel')}
             </button>
-            <button type="submit" disabled={replySubmitting || !isContentWithinLimit(replyContent)} class="rounded px-3 py-1 text-sm font-medium text-[var(--text-color)] border border-[var(--button-border-color)] hover:bg-[var(--button-hover-color)] disabled:opacity-50">
-              {replySubmitting ? t('comments.sending') : t('comments.reply')}
+            <button type="submit" disabled={isReplySubmitting || !isContentWithinLimit(replyContent)} class="rounded px-3 py-1 text-sm font-medium text-[var(--text-color)] border border-[var(--button-border-color)] hover:bg-[var(--button-hover-bg-color)] disabled:opacity-50">
+              {isReplySubmitting ? t('comments.sending') : t('comments.reply')}
             </button>
+            </div>
           </div>
         </form>
       </div>
@@ -351,21 +499,26 @@
               {bloggerBadgeEnabled}
               {bloggerBadgeText}
               {adminCommentKeyConfigured}
-              {adminEmailHash}
+              {adminEmailHashes}
+              {emojiImages}
+              {emojiCdnUrls}
+              {emojiEnabled}
+              on:emojiSetChange={(e) => dispatch('emojiSetChange', e.detail)}
               depth={depth + 1}
               isFlattened={false}
               on:reply={(e) => dispatch('reply', e.detail)} 
               on:submit={(e) => dispatch('submit', e.detail)}
               on:cancel={() => dispatch('cancel')}
               replyingToId={replyingToId}
+              replySubmittingId={replySubmittingId}
               on:userInfoChange={(e) => dispatch('userInfoChange', e.detail)} 
             />
           </div>
         {/each}
         {#if hasHiddenReplies}
-          <div class="flex justify-start mt-3">
+          <div class="flex justify-center mt-3">
             <button on:click={() => showAllReplies = !showAllReplies}
-              class="px-6 py-2.5 rounded-lg border border-[var(--button-border-color)] text-sm font-medium text-[var(--text-color)] bg-transparent hover:bg-[var(--button-hover-color)] transition-all duration-300 ease-in-out">
+              class="px-6 py-2.5 w-full text-sm font-medium text-[var(--text-color)] bg-transparent hover:bg-[var(--button-hover-color)] active:bg-[var(--button-hover-color)] transition-colors duration-300 ease-in-out">
               {showAllReplies ? t('comments.collapseReplies') : t('comments.showMoreReplies')}
             </button>
           </div>
@@ -385,7 +538,11 @@
               {bloggerBadgeEnabled}
               {bloggerBadgeText}
               {adminCommentKeyConfigured}
-              {adminEmailHash}
+              {adminEmailHashes}
+              {emojiImages}
+              {emojiCdnUrls}
+              {emojiEnabled}
+              on:emojiSetChange={(e) => dispatch('emojiSetChange', e.detail)}
               depth={1}
               isFlattened={true}
               parentAuthorName={flatReply._parentName}
@@ -393,14 +550,16 @@
               on:reply={(e) => dispatch('reply', e.detail)} 
               on:submit={(e) => dispatch('submit', e.detail)}
               on:cancel={() => dispatch('cancel')}
-              replyingToId={replyingToId} on:userInfoChange={(e) => dispatch('userInfoChange', e.detail)}
+              replyingToId={replyingToId}
+              replySubmittingId={replySubmittingId}
+              on:userInfoChange={(e) => dispatch('userInfoChange', e.detail)}
             />
           </div>
         {/each}
         {#if hasHiddenMobileReplies}
-          <div class="flex justify-start mt-3">
+          <div class="flex justify-center mt-3">
             <button on:click={() => showAllReplies = !showAllReplies}
-              class="px-6 py-2.5 rounded-lg border border-[var(--button-border-color)] text-sm font-medium text-[var(--text-color)] bg-transparent hover:bg-[var(--button-hover-color)] transition-all duration-300 ease-in-out">
+              class="px-6 py-2.5 w-full text-sm font-medium text-[var(--text-color)] bg-transparent hover:bg-[var(--button-hover-color)] active:bg-[var(--button-hover-color)] transition-colors duration-300 ease-in-out">
               {showAllReplies ? t('comments.collapseReplies') : t('comments.showMoreReplies')}
             </button>
           </div>
@@ -410,37 +569,49 @@
   </div>
 
   </div>
+
+  <!-- 休眠链接的小浮窗：贴在昵称旁、只说明「暂时无法由本站跳转访问」，没有任何继续访问的入口 -->
+  {#if showDormantTip && isDormantUrl}
+    <span bind:this={dormantTipEl} role="tooltip" data-test="link-dormant-tip"
+      class="link-dormant-tip fixed z-50 block w-max max-w-[17rem] rounded px-3 py-2 text-xs leading-relaxed text-[var(--text-color)] shadow-lg"
+      style={dormantTipStyle}>
+      {t('comments.linkDormantTip')}
+    </span>
+  {/if}
 </div>
 
+<svelte:window on:click={handleDormantWindowClick} on:keydown={handleDormantKeydown}
+  on:scroll={handleDormantViewportChange} on:resize={handleDormantViewportChange} />
+
 <style>
-  .comment-markdown :global(h1),
-  .comment-markdown :global(h2),
-  .comment-markdown :global(h3),
-  .comment-markdown :global(h4) {
+  .comment-content :global(h1),
+  .comment-content :global(h2),
+  .comment-content :global(h3),
+  .comment-content :global(h4) {
     margin-top: 1rem;
     margin-bottom: 0.5rem;
     font-weight: 600;
     line-height: 1.3;
   }
-  .comment-markdown :global(h1) { font-size: 1.5rem; }
-  .comment-markdown :global(h2) { font-size: 1.25rem; }
-  .comment-markdown :global(h3) { font-size: 1.1rem; }
-  .comment-markdown :global(p) { margin-bottom: 0.5rem; }
-  .comment-markdown :global(ul),
-  .comment-markdown :global(ol) {
+  .comment-content :global(h1) { font-size: 1.5rem; }
+  .comment-content :global(h2) { font-size: 1.25rem; }
+  .comment-content :global(h3) { font-size: 1.1rem; }
+  .comment-content :global(p) { margin-bottom: 0.5rem; }
+  .comment-content :global(ul),
+  .comment-content :global(ol) {
     margin-bottom: 0.5rem;
     padding-left: 1.5rem;
   }
-  .comment-markdown :global(ul) { list-style-type: disc; }
-  .comment-markdown :global(ol) { list-style-type: decimal; }
-  .comment-markdown :global(li) { margin-bottom: 0.25rem; }
-  .comment-markdown :global(blockquote) {
+  .comment-content :global(ul) { list-style-type: disc; }
+  .comment-content :global(ol) { list-style-type: decimal; }
+  .comment-content :global(li) { margin-bottom: 0.25rem; }
+  .comment-content :global(blockquote) {
     border-left: 3px solid var(--link-color, #6366f1);
     padding-left: 0.75rem;
     margin: 0.5rem 0;
     opacity: 0.85;
   }
-  .comment-markdown :global(pre) {
+  .comment-content :global(pre) {
     background: color-mix(in srgb, var(--text-color) 8%, transparent);
     border-radius: 4px;
     padding: 0.75rem;
@@ -448,52 +619,57 @@
     margin: 0.5rem 0;
     font-size: 0.85rem;
   }
-  .comment-markdown :global(code) {
+  .comment-content :global(code) {
     background: color-mix(in srgb, var(--text-color) 6%, transparent);
     border-radius: 3px;
     padding: 0.15rem 0.3rem;
     font-size: 0.85rem;
     font-family: monospace;
   }
-  .comment-markdown :global(pre code) {
+  .comment-content :global(pre code) {
     background: none;
     padding: 0;
     border-radius: 0;
   }
-  .comment-markdown :global(a) {
+  .comment-content :global(a) {
     color: var(--link-color, #6366f1);
     text-decoration: underline;
   }
-  .comment-markdown :global(img) {
+  .comment-content :global(img) {
     max-width: 100%;
     height: auto;
     border-radius: 4px;
     margin: 0.5rem 0;
   }
-  .comment-markdown :global(hr) {
+  .comment-content :global(hr) {
     border: none;
     border-top: 1px solid var(--button-border-color, #ddd);
     margin: 1rem 0;
   }
-  .comment-markdown :global(table) {
+  .comment-content :global(table) {
     border-collapse: collapse;
     width: 100%;
     margin: 0.5rem 0;
     font-size: 0.9rem;
   }
-  .comment-markdown :global(th),
-  .comment-markdown :global(td) {
+  .comment-content :global(th),
+  .comment-content :global(td) {
     border: 1px solid var(--button-border-color, #ddd);
     padding: 0.4rem 0.6rem;
     text-align: left;
   }
-  .comment-markdown :global(th) {
+  .comment-content :global(th) {
     font-weight: 600;
     background: color-mix(in srgb, var(--text-color) 8%, transparent);
   }
-  .comment-markdown :global(del) {
+  .comment-content :global(del) {
     text-decoration: line-through;
     opacity: 0.7;
+  }
+  /* 休眠小浮窗底色：只用评论区既有的 CSS 变量，深色模式自动跟随（不新增依赖） */
+  .link-dormant-tip {
+    background-color: var(--momo-panel-bg, var(--button-hover-bg-color));
+    border: 1px solid var(--button-border-color);
   }
   .blogger-badge {
     background-color: rgba(34, 197, 94, 0.1);

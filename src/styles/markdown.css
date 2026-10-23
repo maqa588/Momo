@@ -14,6 +14,14 @@
   line-height: 1.75;
 }
 
+.markdown-content > figure,
+.markdown-content > .image-collage,
+.markdown-content > pre,
+.markdown-content > table {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 16rem;
+}
+
 .markdown-content h1 {
   padding: 0.5rem 0;
   font-size: 2rem;
@@ -63,51 +71,82 @@
   color: var(--text-color);
 }
 
+/* 正文链接：文字下方常显细实线下划线（固定 1px，比浏览器默认的线宽更细；下划线也上提了一些），
+   颜色用 inherit 跟随所在容器的文字色：普通正文就是 --text-color，而自带颜色的语法
+   （引用块 #666 / 暗色 #aaa、彩虹文字 transparent、admonition 标题等）会自然生效，
+   不会被这里的规则覆盖；悬停时整条链接连同下划线变为主题蓝并略微透明。
+   用 text-decoration 实现（不用伪元素）：下划线随文字换行自然断开，字号变化也跟着走。
+   注：脚注引用 / 回跳等自身带 !important 的链接不受影响（见 Markdown.astro）；
+   卡片类链接（.card-github / .card-music）带 .no-styling，不在下面的选择器范围内。 */
 .markdown-content p a,
 .markdown-content li a,
+.markdown-content blockquote a,
+.markdown-content h1 a,
 .markdown-content h2 a,
 .markdown-content h3 a,
-.markdown-content table a {
+.markdown-content h4 a,
+.markdown-content h5 a,
+.markdown-content h6 a,
+.markdown-content table a,
+.markdown-content figcaption a,
+.markdown-content .quote a,
+.markdown-content .admonition-title a {
   color: inherit;
-  /* transition: color 0.3s ease; */
-  text-decoration: none;
-  position: relative;
-  display: inline-block;
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  transition: opacity 0.3s ease, color 0.3s ease;
 }
-    
-.markdown-content p a::before,
-.markdown-content li a::before,
-.markdown-content h2 a::before,
-.markdown-content h3 a::before,
-.markdown-content table a::before {
-  content: "";
-  position: absolute;
-  bottom: 2px;
-  left: 0;
-  width: 100%;
-  border-bottom-style: dotted;
-  border-bottom-width: 2px;
-  /* background: currentColor; */
-  transition: transform 0.3s ease;
-  transform-origin: right;
-  transform: scaleX(1);
-}
-    
+
 .markdown-content p a:hover,
 .markdown-content li a:hover,
+.markdown-content blockquote a:hover,
+.markdown-content h1 a:hover,
 .markdown-content h2 a:hover,
 .markdown-content h3 a:hover,
-.markdown-content table a:hover {
+.markdown-content h4 a:hover,
+.markdown-content h5 a:hover,
+.markdown-content h6 a:hover,
+.markdown-content table a:hover,
+.markdown-content figcaption a:hover,
+.markdown-content .quote a:hover,
+.markdown-content .admonition-title a:hover {
   color: var(--link-color);
+  opacity: 0.8;
 }
-    
-.markdown-content p a:hover::before,
-.markdown-content li a:hover::before,
-.markdown-content h2 a:hover::before,
-.markdown-content h3 a:hover::before,
-.markdown-content table a:hover::before {
-  transform-origin: right;
-  transform: scaleX(0);
+
+/* 彩虹文字里的链接：文字必须保持透明才能露出渐变，所以下划线单独给主题蓝，避免整条链接
+   看起来跟旁边的普通文字一样（这条要放在上面链接规则之后，两者优先级相同靠顺序取胜） */
+.markdown-content .rainbow-text a {
+  text-decoration-color: var(--link-color);
+}
+
+/* 新标签页链接（[文字](url){target="_blank"}）后面追加的右上箭头图标：
+   图标由插件输出在 <a> 外面（链接的下一个兄弟节点），所以链接的下划线与悬停变色
+   都不会作用到它；颜色默认跟随正文（fill="currentColor"），悬停链接时由下面那条
+   `a:hover + .newtab-icon` 单独染成主题蓝——两者之间隔着插件插入的 word joiner 文本节点，
+   而 `+` 只算元素兄弟，所以照样命中。
+   插件的 viewBox 已收紧到箭头自身边界，所以这里的 width / height 就是箭头实际大小，
+   想调大小只改下面这一个值即可（换图标时要同步插件里的 viewBox：rehype-link-target.ts）。 */
+.markdown-content .newtab-icon {
+  display: inline-block;
+  width: 0.56em;
+  height: 0.56em;
+  /* 箭头左右各留一点空隙：左边和链接文字分开，右边不贴住后面的标点或文字 */
+  margin-left: 0.18em;
+  margin-right: 0.08em;
+  vertical-align: 0.03em;
+  /* 图形略微超出收紧后的 viewBox（不到 0.03 个单位），这里不裁掉 */
+  overflow: visible;
+  user-select: none;
+  transition: color 0.3s ease, opacity 0.3s ease;
+}
+
+/* 悬停链接时箭头跟着一起变色（并和文字一样略微透明） */
+.markdown-content a:hover + .newtab-icon {
+  color: var(--link-color);
+  opacity: 0.8;
 }
 
 .markdown-content strong {
@@ -182,9 +221,10 @@
   background-color: rgba(255, 255, 255, 0.1);
 }
 
-.markdown-content pre {
-  margin-top: 0.5rem !important;
-  margin-bottom: 0.5rem !important;
+/* 代码块由 Expressive Code 渲染（样式见构建产物 /_astro/ec.*.css，配置见 ec.config.mjs），
+   下面这些规则只用于兜底（正文里手写的 <pre>），因此排除 .expressive-code 内部 */
+.markdown-content pre:not(.expressive-code pre) {
+  margin: 0.5rem 0;
   padding: 1rem;
   overflow: auto;
   background-color: rgba(0, 0, 0, 0.05);
@@ -193,7 +233,7 @@
   line-height: 1.5;
 }
 
-[data-theme="dark"] .markdown-content pre {
+[data-theme="dark"] .markdown-content pre:not(.expressive-code pre) {
   background-color: rgba(0, 0, 0, 0.2);
 }
 
@@ -203,10 +243,21 @@
   font-size: 0.9rem;
 }
 
-[data-theme="dark"] .markdown-content pre code {
-  padding: 0;
-  background: none;
-  font-size: 0.9rem;
+/* 代码块与正文的间距（EC 不设置外边距） */
+.markdown-content .expressive-code {
+  margin: 1.25rem 0;
+}
+
+/* 复制按钮：EC 自带样式里，触摸设备（@media (hover: none)）会把按钮放大到 2.5rem
+   并常显，窄屏上很占地方；这里在手机 / 触摸设备上收回到桌面端同尺寸（2rem）。
+   条件与 EC 的那条互补（窄屏 or 触摸），媒体查询里两个都写，横屏手机也覆盖得到；
+   遮罩图标靠 ::after 的 margin 0.475rem 撑出来，尺寸不变即可保持图标比例与桌面一致。
+   选择器必须比 EC 的 `.expressive-code .copy button`(0,2,1) 更重，故带上 .markdown-content。 */
+@media (max-width: 776px), (hover: none) {
+  .markdown-content .expressive-code .copy button {
+    width: 2rem;
+    height: 2rem;
+  }
 }
 
 .markdown-content hr {
@@ -251,6 +302,84 @@
   margin: 1rem auto;
   display: block;
   border-radius: 6px;
+}
+
+/* 连续图片自动拼图（插件 src/plugins/rehype-image-collage.mjs，开关见 siteConfig.theme.imageCollage）
+   --cols 是每行张数（插件按图片数量智能选择），--span 让最后一行的图片补满整行 */
+.markdown-content .image-collage {
+  --collage-gap: 8px;
+  --collage-row-height: clamp(110px, 16vw, 200px);
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr));
+  gap: var(--collage-gap);
+  margin: 1.5rem 0;
+}
+
+.markdown-content .image-collage .collage-item {
+  grid-column: span var(--span, 1);
+}
+
+.markdown-content .image-collage figure {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  margin: 0;
+}
+
+/* 兜底：行内有图片量不出宽高比（远端图片等）时，用固定行高裁切铺满格子，保证行内整齐 */
+.markdown-content .image-collage .collage-media {
+  position: relative;
+  flex: none;
+  height: var(--collage-row-height);
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--button-hover-color);
+}
+
+/* 行高由该行最宽的图片决定的那些格子：用 aspect-ratio 撑开（值 = 占列数 / 行高因子）
+   最宽的图片完整显示，同行的其它图片正好也是这个高度 */
+.markdown-content .image-collage .collage-media.collage-ratio {
+  height: auto;
+  aspect-ratio: var(--ratio);
+}
+
+.markdown-content .image-collage .collage-media img {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border-radius: 0;
+  object-fit: cover;
+  transition: transform 0.35s ease;
+}
+
+.markdown-content .image-collage .collage-item:hover .collage-media img {
+  transform: scale(1.05);
+}
+
+@media (max-width: 776px) {
+  .markdown-content .image-collage {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .markdown-content .image-collage .collage-item {
+    grid-column: auto;
+  }
+
+  /* 移动端每行最多 2 张，总数为奇数时最后一张补满整行 */
+  .markdown-content .image-collage .collage-item:last-child:nth-child(odd) {
+    grid-column: span 2;
+  }
+
+  /* 桌面端算出的行高在 2 列布局下不适用，退回固定行高；改用插件为移动端算出的 .collage-ratio-sm */
+  .markdown-content .image-collage .collage-media.collage-ratio {
+    height: var(--collage-row-height);
+    aspect-ratio: auto;
+  }
+
+  .markdown-content .image-collage .collage-media.collage-ratio-sm {
+    height: auto;
+    aspect-ratio: var(--ratio-sm);
+  }
 }
 
 .markdown-content hr {

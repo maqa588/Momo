@@ -19,27 +19,25 @@ if (profileConfig.indexPage) {
 
 <!-- footer -->
 <footer class="flex flex-col md:flex-row md:justify-between items-start md:items-center py-10 text-[var(--text-color-70)] max-w-[var(--header-width)] mx-auto w-full">
-    <div class="mb-1 md:mb-0 flex flex-col gap-1.5">
-        <div>
-            © {profileConfig.startYear} - {new Date().getFullYear()} <a class="link-line" target="_self" href={introPage}>{profileConfig.name}</a>. 
-        </div>
-        {isZh && (
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-            <a href="https://beian.miit.gov.cn/" target="_blank" class="link-line">辽ICP备2024034629号-2</a>
-            <a href="http://www.beian.gov.cn/portal/registerSystemInfo?recordcode=21100202000254" target="_blank" class="link-line flex items-center gap-1">
-                <Image src={policeBadge} alt="公安徽章" width={32} height={32} class="w-4 h-4 inline-block" />
-                <span>辽公网安备21100202000254号</span>
-            </a>
-        </div>
-        )}
+    <div class="mb-1 md:mb-0">
+        © {profileConfig.startYear} - {new Date().getFullYear()} <a class="link-line" target="_self" href={introPage}>{profileConfig.name}</a>. 
     </div>
+    {isZh && (
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1 md:mb-0 text-xs">
+        <a href="https://beian.miit.gov.cn/" target="_blank" class="link-line">辽ICP备2024034629号-2</a>
+        <a href="http://www.beian.gov.cn/portal/registerSystemInfo?recordcode=21100202000254" target="_blank" class="link-line flex items-center gap-1">
+            <Image src={policeBadge} alt="公安徽章" width={32} height={32} class="w-4 h-4 inline-block" />
+            <span>辽公网安备21100202000254号</span>
+        </a>
+    </div>
+    )}
     <div class="right">
         <p>Powered by 
         <a target="_blank" href="https://astro.build" title="Astro" class="tooltip-wrapper"><Icon name="simple-icons:astro" class="inline-block" /></a> 
         <a target="_blank" href="https://svelte.dev/" title="Svelte" class="tooltip-wrapper"><Icon name="simple-icons:svelte" class="inline-block"/></a> 
         <a target="_blank" href="https://tailwindcss.com/" title="tailwindcss" class="tooltip-wrapper"><Icon name="simple-icons:tailwindcss" class="inline-block"/></a> 
         <a target="_blank" href="https://github.com/Motues/Momo" title="Momo" class="tooltip-wrapper"><Icon name="simple-icons:github" class="inline-block"/></a> 
-         | 
+        | 
         <a href="/rss.xml" target="_self" title="RSS" class="tooltip-wrapper"><Icon name="simple-icons:rss" class="inline-block" /></a>
         </p>
     </div>
@@ -90,6 +88,7 @@ if (profileConfig.indexPage) {
     /* 隐藏浏览器默认的title提示 */
     .tooltip-wrapper {
         text-decoration: none !important;
+        margin: 0 2px;
     }
 
     .tooltip-wrapper:hover {

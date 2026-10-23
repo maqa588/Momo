@@ -1,4 +1,5 @@
 import type { Translation } from "@i18n/key";
+import { i18nConfig } from "../../config"
 
 const translation: Translation = {
     header: {
@@ -8,22 +9,7 @@ const translation: Translation = {
         friends: "Friends",
         strophe: "Strophe",
     },
-    cover: {
-        title: {
-            home: "Welcome to Maqa's Blog",
-            archive: "Archive",
-            about: "About",
-            friends: "Friends",
-            strophe: "Strophe",
-        },
-        subTitle: {
-            home: "Let justice and empathy prevail; let cold logic warm the world.",
-            archive: "Total of {count} articles",
-            about: "A minimalist blog template",
-            friends: "Interesting Souls",
-            strophe: "A high-performance, professional-grade subtitle authoring tool built natively for Apple platforms.",
-        }
-    },
+    cover: i18nConfig.translations["en"].Cover,
     toc: "Contents",
     category: "Category",
     pageNavigation: {
@@ -38,6 +24,7 @@ const translation: Translation = {
         meun: "Menu",
         toc: "Contents",
         backToComments: "Back to Comments",
+        scrollDown: "Scroll down for posts",
     },
     search: {
         placeholder: "Enter keywords to start searching",
@@ -74,6 +61,7 @@ const translation: Translation = {
         loadMore: "Load more",
         loading: "Loading comments...",
         loadFailed: "Failed to load",
+        networkError: "Failed to load. Please check your network connection and try again.",
         submitSuccess: "Submitted successfully",
         submitFailed: "Submission failed, please try again later",
         verificationRequired: "Email verification required. Please check your inbox.",
@@ -101,6 +89,25 @@ const translation: Translation = {
         list: "List",
         showMoreReplies: "Show more replies",
         collapseReplies: "Collapse",
+        verifying: "Verifying...",
+        verifySuccess: "Verified",
+        verifyFailed: "Verification failed",
+        verifyRetry: "Click to retry",
+        verifyUnsupported: "Your browser is too old to complete verification",
+        verifyBackendOutdated: "The verification service is outdated, please ask the site owner to upgrade",
+        verifyDomainBlocked: "This domain is not authorized. Please comment from the original site page",
+        adminKey: "Admin verification key",
+        adminKeyPlaceholder: "Enter the admin comment key",
+        emoji: "Emoji",
+        emojiPanel: "Emoji panel",
+        emojiLoading: "Loading emoji...",
+        emojiLoadFailed: "Failed to load emoji",
+        emojiRetry: "Retry",
+        emojiEmpty: "No emoji available",
+        emojiStale: "Emoji came from local cache, click to retry",
+        emojiPartial: "Some emoji sources failed to load (click to retry)",
+        emojiClose: "Close emoji panel",
+        linkDormantTip: "This comment's link is dormant and cannot be opened from this site for now",
     },
     langNote: {
         note: "Note: ",

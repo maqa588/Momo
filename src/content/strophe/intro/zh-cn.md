@@ -8,7 +8,7 @@ slugId: momo/strophe/intro
 
 # Strophe 活字
 
-**Strophe**（活字）是一款专为 Apple 平台打造的高性能、专业级字幕制作工具。它结合了现代化的 **Liquid Glass** 设计美学与工业级的音视频处理技术，旨在为创作者提供极致丝滑的字幕制作体验。
+**Strophe**（活字）是一款专为 Apple 平台打造的高性能、专业级字幕制作工具。它结合了现代化的 **Liquid Glass** 设计美学与工业级的音视频处理技术，旨在为创作者提供原生丝滑的字幕制作体验。
 
 ![Strophe](./strophe.webp "Strophe Logo")
 

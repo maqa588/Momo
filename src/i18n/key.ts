@@ -12,17 +12,15 @@ export interface Translation {
             archive: string;
             about: string;
             friends: string;
-            strophe: string;
         };
         subTitle: {
             home: string;
             archive: string;
             about: string;
             friends: string;
-            strophe: string;
         };
     };
-    toc: string;
+    toc:string;
     category: string;
     pageNavigation: {
         previous: string;
@@ -36,6 +34,7 @@ export interface Translation {
         meun: string;
         toc: string;
         backToComments: string;
+        scrollDown: string;
     }
     search: {
         placeholder: string;
@@ -72,6 +71,7 @@ export interface Translation {
         loadMore: string;
         loading: string;
         loadFailed: string;
+        networkError: string;
         submitSuccess: string;
         submitFailed: string;
         verificationRequired: string;
@@ -99,6 +99,25 @@ export interface Translation {
         list: string;
         showMoreReplies: string;
         collapseReplies: string;
+        verifying: string;
+        verifySuccess: string;
+        verifyFailed: string;
+        verifyRetry: string;
+        verifyUnsupported: string;
+        verifyBackendOutdated: string;
+        verifyDomainBlocked: string;
+        adminKey: string;
+        adminKeyPlaceholder: string;
+        emoji: string;
+        emojiPanel: string;
+        emojiLoading: string;
+        emojiLoadFailed: string;
+        emojiRetry: string;
+        emojiEmpty: string;
+        emojiStale: string;
+        emojiPartial: string;
+        emojiClose: string;
+        linkDormantTip: string;
     },
     langNote: {
         note: string;

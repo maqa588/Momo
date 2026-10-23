@@ -2,10 +2,11 @@
   import { onMount } from 'svelte';
   import { flip } from 'svelte/animate';
   import { fade } from 'svelte/transition';
-  import Icon from '@iconify/svelte';
+  import { cubicOut } from 'svelte/easing';
+  import HashtagIcon from './misc/HashtagIcon.svelte';
   import i18nit from '@i18n/translation';
   import { formatMonthDay } from '@/utils/time'
-  import { getRelativeLocaleUrl } from '@utils/url-utils';
+  import { getRelativeLocaleUrl } from '@utils/urlUtils';
 
   export let sortedPosts = [];
   export let currentLang = "zh-cn";
@@ -120,14 +121,14 @@
     } else {
       url.searchParams.delete('category');
     }
-    window.history.replaceState({}, '', url);
+    window.history.replaceState({ ...window.history.state, url: url.pathname + url.search }, '', url);
   }
 
 </script>
 
 <div class="archives mx-auto w-full max-w-[var(--page-width)]">
     <div class="text-center pt-5 pb-10 max-w-[var(--page-width)] mx-auto md:mt-0 mt-28">
-        <p class="text-[var(--text-color)] text-3xl py-5 font-bold">{t("header.archive")}</p>
+        <h1 class="text-[var(--text-color)] text-3xl py-5 font-bold">{t("header.archive")}</h1>
         <p class="text-[var(--text-color-70)] font-bold">{t("cover.subTitle.archive", {count: filteredPosts.length})}</p>
     </div>
 
@@ -140,16 +141,16 @@
                 </h2>
                 <div class="space-y-2">
                     {#each postsByYear[year] as post (post.id)}
-                        <div animate:flip={{ duration: 600 }} in:fade={{ duration: 150 }} out:fade={{ duration: 150 }} >
+                        <div animate:flip={{ duration: 380, easing: cubicOut }} in:fade={{ duration: 180, easing: cubicOut }} out:fade={{ duration: 150 }} >
                             <a 
                                 href={getRelativeLocaleUrl(currentLang, `/blog/${post.id}`)} 
-                                class="flex items-center gap-4 active:bg-[var(--button-hover-color)] hover:bg-[var(--button-hover-color)] p-2 rounded transition-all duration-200 group"
+                                class="flex items-center gap-4 active:bg-[var(--button-hover-color)] hover:bg-[var(--button-hover-color)] p-2 rounded transition-colors duration-200 group"
                             >
                                 <span class="text-[var(--text-color-70)] min-w-[80px] md:min-w-[120px]">
                                     {formatMonthDay(post.data.pubDate, currentLang)}
                                 </span>
                                 
-                                <span class="text-lg group-hover:pl-2 group-hover:text-[var(--link-color)] group-hover:font-bold transition-all duration-200 flex-1 group-active:text-[var(--link-color)]">
+                                <span class="text-lg group-hover:pl-2 group-hover:text-[var(--link-color)] group-hover:font-bold transition-[padding-left,color,font-weight] duration-200 flex-1 group-active:text-[var(--link-color)]">
                                     {post.data.title}
                                     {#if post.isFallback}
                                         <span class="inline-block px-1 ml-2 text-xs font-mono uppercase bg-[var(--button-hover-color)] rounded border border-[var(--button-border-color)]">
@@ -159,7 +160,7 @@
                                 </span>
 
                                 <span class="hidden md:flex items-center font-mono text-sm text-[var(--text-color-70)]">
-                                    <Icon icon="fa6-solid:hashtag" class="mr-1" />
+                                    <HashtagIcon class="mr-1" />
                                     {post.data.category || t("pagecard.uncategorized")}
                                 </span>
                             </a>
@@ -176,7 +177,7 @@
         class="hidden lg:block absolute left-[var(--toc-offset-left)] top-70 bottom-0 w-[var(--category-width)]">
         <div class="sticky top-24">
             <div class="flex items-center gap-2 text-[var(--text-color)] font-bold mb-4 border-b border-[var(--button-border-color)] pb-2 uppercase tracking-wider">
-                <Icon icon="fa6-solid:hashtag" class="text-xs" />
+                <HashtagIcon class="text-xs" />
                 <span>{t("category")}</span>
             </div>
 
@@ -185,9 +186,9 @@
                 {#each categories as cat}
                     <button 
                         on:click={() => toggleCategory(cat)}
-                        class="px-3 py-1 text-xs rounded-md transition-all border
+                        class="px-3 py-1 text-xs rounded-md transition-[color,background-color,border-color] border
                         {selectedCategories.includes(cat) 
-                            ? 'bg-[var(--link-color)] text-white border-[var(--link-color)]' 
+                            ? 'bg-[var(--accent-bg)] text-[var(--accent-fg)] border-[var(--accent-bg)]' 
                             : 'hover:border-[var(--link-color)] border-[var(--button-border-color)] text-[var(--text-color)]'}"
                     >
                         {cat === 'undefined' ? t("pagecard.uncategorized") : cat}

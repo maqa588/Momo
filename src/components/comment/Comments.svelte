@@ -3,7 +3,7 @@
   import { siteConfig } from '@/config.ts';
   import CommentItem from './CommentItem.svelte';
   import EmojiPicker from './emoji/EmojiPicker.svelte';
-  import { getCachedEmojiSet, type EmojiSet } from './emoji/owo';
+  import { getCachedEmojiSet, loadEmojiSet, revalidateEmojiSet, emojiCacheNeedsRevalidation, containsShortcode, type EmojiSet } from './emoji/owo';
   import { emojify } from './emoji/render';
   import SilentVerify from './verify/SilentVerify.svelte';
   import i18nit from '../../i18n/translation.ts';
@@ -206,13 +206,91 @@
   /** 短代码 → 图片地址；表情不可用时恒为 null（水合器只做跳过的空操作） */
   $: emojiImages = emojiAvailable ? emojiSet?.images ?? null : null;
 
-  /**
-   * 首屏水合：**同步、零请求**，只用本地缓存（7 天 TTL，键是**整个地址列表**的 JSON）里的表情包。
-   * 访客只读评论时不会产生任何第三方请求，也不会请求本站表情接口；
-   * 缓存缺失/过期时图片表情暂时显示为 `:name:` 文本，打开一次面板后即恢复。
+
+   /**
+   * 首屏水合（第一层）：**同步、零请求**，只读本地缓存（7 天可用期，键是**整个地址列表**的 JSON）。
+   * 缓存命中时打开页面立刻就是表情；缺失/过期时先保留 `:name:` 文本，
+   * 由 `scheduleEmojiPrefetch()` 在空闲时补齐（见下）。
    */
   function refreshEmojiHydration() {
     emojiSet = emojiUsable(emojiEnabled, emojiCdnUrls) ? getCachedEmojiSet({ cdnUrls: emojiCdnUrls }) : null;
+  }
+
+  /** 本页已经安排过刷新的地址列表（JSON）：翻页/加载更多时不重复触发 */
+  let emojiRefreshKey = '';
+
+  /** 评论树里是否真的出现了 `:name:` 短代码：没有就不为首屏拉第三方 owo.json */
+  function commentsUseShortcode(list: any[]): boolean {
+    for (const item of list || []) {
+      if (
+        containsShortcode(String(item?.contentHtml ?? '')) ||
+        containsShortcode(String(item?.contentText ?? ''))
+      ) {
+        return true;
+      }
+      if (Array.isArray(item?.replies) && item.replies.length > 0 && commentsUseShortcode(item.replies)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+   /**
+   * 首屏水合（第二层）：缓存缺失/过期时补齐，命中缓存但「到点」时后台校验。
+   *
+   * - 没有可用缓存 + 正文里有短代码 → 空闲时段拉一次（原有预取行为）；
+   * - 有缓存 + 正文里有短代码 + 缓存超过 `EMOJI_REVALIDATE_MS`（6 小时）→ 空闲时段静默校验，
+   *   owo.json 内容变了才替换（`revalidateEmojiSet` 返回新集合时才赋值），没变/失败保持原样；
+   * - 正文里**没有**短代码时什么都不做：纯阅读页仍是零第三方请求，等用户打开面板时再刷新；
+   * - 与面板共用 `loadEmojiSet` / `revalidateEmojiSet` 的模块级缓存与并发去重，不会重复请求。
+   */
+  function scheduleEmojiPrefetch() {
+    if (!emojiUsable(emojiEnabled, emojiCdnUrls)) return;
+    // 正文里没有短代码：不为「正文水合」拉第三方文件（面板打开时会自己刷新）
+    if (!commentsUseShortcode(comments)) return;
+
+    const key = JSON.stringify(emojiCdnUrls);
+    if (emojiRefreshKey === key) return;
+
+    // 有缓存 → 只有到点才校验；没有缓存（含已过 7 天可用期）→ 正常拉一次
+    const mode: 'load' | 'revalidate' | null =
+      (emojiSet?.images.size ?? 0) > 0
+        ? emojiCacheNeedsRevalidation({ cdnUrls: emojiCdnUrls })
+          ? 'revalidate'
+          : null
+        : 'load';
+    if (!mode) return;
+    emojiRefreshKey = key;
+
+    const run = () => {
+      if (!emojiUsable(emojiEnabled, emojiCdnUrls)) return;
+      if (mode === 'load') {
+        loadEmojiSet({ cdnUrls: emojiCdnUrls })
+          .then((set) => {
+            // 期间用户可能已打开面板：只接受图片不少于当前的结果，避免覆盖更全的集合
+            if (set.images.size >= (emojiSet?.images.size ?? 0)) emojiSet = set;
+          })
+          .catch(() => {
+            /* 静默失败：面板打开时会重试 */
+          });
+        return;
+      }
+      revalidateEmojiSet({ cdnUrls: emojiCdnUrls })
+        .then((next) => {
+          // null = 内容没变或有来源失败：保持当前界面（缓存里的表情照常显示）
+          if (next) emojiSet = next;
+        })
+        .catch(() => {
+          /* 静默失败：下次到点或打开面板时再试 */
+        });
+    };
+
+    // 放到首屏渲染后的空闲时段，避免和评论首屏/LCP 抢带宽
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(run, { timeout: 1500 });
+    } else {
+      window.setTimeout(run, 200);
+    }
   }
 
   function countComments(comments: any[]): number {
@@ -282,6 +360,7 @@
       error = '';
       page = targetPage;
       refreshEmojiHydration();
+      scheduleEmojiPrefetch();
       return true;
     } catch (err: any) {
       // 静默刷新失败时保留已渲染的列表与原有错误态，不把界面切成错误页

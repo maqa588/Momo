@@ -3,6 +3,8 @@
  */
 .comment-container {
   --button-hover-bg-color: var(--button-hover-color);
+  --verify-success-color: var(--verify-success-color);
+  --verify-success-border-color: var(--verify-success-border-color);
 }
 
 .comment-container [data-aos][data-aos].aos-animate {
@@ -17,7 +19,8 @@
   height: 1.25em;
   max-width: none;
   margin: 0 1px;
-  vertical-align: -0.2em;
+  vertical-align: var(--momo-emoji-align, -0.25em);
   border-radius: 2px;
   object-fit: contain;
 }
+

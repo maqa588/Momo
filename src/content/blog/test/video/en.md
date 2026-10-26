@@ -1,11 +1,12 @@
 ---
 title: Testing External Video Import
-pubDate: 2025-09-09
+pubDate: '2025-09-09'
 description: Article Functionality Testing
 category: Test
-image: ""
-draft: false
+image: ''
+draft: true
 slugId: momo/test/video
+pinTop: 0
 ---
 
 ## Video Cards

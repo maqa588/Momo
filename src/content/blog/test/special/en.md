@@ -1,11 +1,12 @@
 ---
 title: Testing Special Markdown
-pubDate: 2026-01-12
+pubDate: '2026-01-12'
 description: Article functionality test
 category: Test
-image: ""
-draft: false
+image: ''
+draft: true
 slugId: momo/test/special
+pinTop: 0
 ---
 
 ## Tets Quote

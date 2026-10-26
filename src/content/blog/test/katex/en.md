@@ -1,11 +1,12 @@
 ---
 title: Testing KaTeX
-pubDate: 2025-09-17
+pubDate: '2025-09-17'
 description: Article functionality test
 category: Test
-image: ""
-draft: false
+image: ''
+draft: true
 slugId: momo/test/katex
+pinTop: 0
 ---
 
 ## KaTeX Math Formula Testing

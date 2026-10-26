@@ -1,11 +1,12 @@
 ---
 title: 测试 Katex
-pubDate: 2025-09-17
+pubDate: '2025-09-17'
 description: 文章功能测试
 category: 测试
-image: ""
-draft: false
+image: ''
+draft: true
 slugId: momo/test/katex
+pinTop: 0
 ---
 
 ## KaTeX 数学公式测试

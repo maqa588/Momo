@@ -1,11 +1,12 @@
 ---
 title: 测试外部视频导入
-pubDate: 2025-09-09
+pubDate: '2025-09-09'
 description: 文章功能测试
 category: 测试
-image: ""
-draft: false
+image: ''
+draft: true
 slugId: momo/test/video
+pinTop: 0
 ---
 
 ## 视频卡片

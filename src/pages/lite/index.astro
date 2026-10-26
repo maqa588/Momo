@@ -1,0 +1,127 @@
+---
+import LiteLayout from "@/layouts/LiteLayout.astro";
+import { getBlogEntrySort } from "@/utils/contentUtils";
+import { siteConfig, profileConfig } from "@/config";
+
+const posts = await getBlogEntrySort("zh-cn");
+
+function formatDate(date: Date) {
+  const d = new Date(date);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+// Group categories
+const categoryCounts: Record<string, number> = {};
+posts.forEach(p => {
+  const cat = p.data.category || "未分类";
+  categoryCounts[cat] = (categoryCounts[cat] || 0) + 1;
+});
+---
+
+<LiteLayout title="首页" activeNav="home">
+  <!-- Profile & Welcome Well -->
+  <div class="well well-hero clearfix">
+    <div class="pull-left" style="margin-right: 20px;">
+      <img
+        src="/assets/Motues.jpg"
+        alt={profileConfig.name}
+        width="80"
+        height="80"
+        class="img-polaroid img-circle"
+        style="display: block;"
+      />
+    </div>
+    <div>
+      <h2 style="margin-top: 0; border-bottom: none; padding-bottom: 0;">
+        {siteConfig.title}
+        <small>:: {profileConfig.name}</small>
+      </h2>
+      <p class="muted" style="font-size: 14px; margin-bottom: 8px;">
+        {siteConfig.subTitle}
+      </p>
+      <div>
+        <span class="label label-primary mr-5">共 {posts.length} 篇文章</span>
+        <span class="label label-info mr-5">极简阅读版</span>
+        <a href="/lite/archives/" class="btn btn-small" style="margin-left: 10px;">查看归档 &raquo;</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="row">
+    <!-- Left column: Post list -->
+    <div class="span8">
+      <div class="well">
+        <h3 style="margin-top: 0; border-bottom: 1px solid #e2ded4; padding-bottom: 8px;">
+          最新文章
+          <small class="pull-right" style="font-weight: normal; font-size: 12px; line-height: 26px;">
+            共 {posts.length} 篇
+          </small>
+        </h3>
+
+        {posts.map((post) => (
+          <article class="post-item">
+            <h4 style="margin: 0 0 6px 0;">
+              <a href={`/lite/blog/${post.id}/`} style="font-size: 17px;">
+                {post.data.title}
+              </a>
+            </h4>
+            <div class="post-meta">
+              <span>📅 {formatDate(post.data.pubDate)}</span>
+              {post.data.category && (
+                <span>🏷️ <a href={`/lite/archives/#${post.data.category}`} class="muted">{post.data.category}</a></span>
+              )}
+            </div>
+            {post.data.description && (
+              <p class="post-desc">{post.data.description}</p>
+            )}
+            <div>
+              <a href={`/lite/blog/${post.id}/`} class="btn btn-small">
+                阅读全文 &raquo;
+              </a>
+            </div>
+          </article>
+        ))}
+      </div>
+    </div>
+
+    <!-- Right column: Sidebar -->
+    <div class="span4">
+      <!-- Categories Well -->
+      <div class="well well-subtle">
+        <h4 style="margin-top: 0; border-bottom: 1px solid #dcd6c8; padding-bottom: 6px;">
+          文章分类
+        </h4>
+        <ul style="margin: 0; padding: 0; list-style: none;">
+          {Object.entries(categoryCounts).map(([cat, count]) => (
+            <li style="padding: 4px 0; border-bottom: 1px dotted #ded8cb;">
+              <a href={`/lite/archives/#${cat}`} style="font-weight: 500;">
+                {cat}
+              </a>
+              <span class="badge pull-right">{count}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <!-- Quick Nav Well -->
+      <div class="well well-subtle">
+        <h4 style="margin-top: 0; border-bottom: 1px solid #dcd6c8; padding-bottom: 6px;">
+          关于本站
+        </h4>
+        <p style="font-size: 13px; color: #555555; line-height: 20px;">
+          本站为纯静态生成的个人博客。当前页面为专为老旧浏览器打造的极简阅读模式，零现代框架开销，极速秒开。
+        </p>
+        <hr style="margin: 12px 0;" />
+        <a href="/lite/strophe/" class="btn btn-block btn-primary" style="margin-bottom: 8px;">
+          了解 Strophe 活字字幕 &raquo;
+        </a>
+        <a href="/lite/friends/" class="btn btn-block">
+          查看友情链接 &raquo;
+        </a>
+      </div>
+    </div>
+  </div>
+</LiteLayout>

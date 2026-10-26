@@ -1,0 +1,105 @@
+---
+import LiteLayout from "@/layouts/LiteLayout.astro";
+import { getBlogEntrySort } from "@/utils/contentUtils";
+
+const posts = await getBlogEntrySort("zh-cn");
+
+function formatDate(date: Date) {
+  const d = new Date(date);
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${month}-${day}`;
+}
+
+// Group posts by year
+const postsByYear: Record<string, typeof posts> = {};
+posts.forEach(post => {
+  const year = new Date(post.data.pubDate).getFullYear().toString();
+  if (!postsByYear[year]) {
+    postsByYear[year] = [];
+  }
+  postsByYear[year].push(post);
+});
+
+// Group posts by category
+const postsByCategory: Record<string, typeof posts> = {};
+posts.forEach(post => {
+  const cat = post.data.category || "未分类";
+  if (!postsByCategory[cat]) {
+    postsByCategory[cat] = [];
+  }
+  postsByCategory[cat].push(post);
+});
+
+const sortedYears = Object.keys(postsByYear).sort((a, b) => Number(b) - Number(a));
+---
+
+<LiteLayout title="文章归档" description="按时间线与分类浏览文章" activeNav="archives">
+  <!-- Breadcrumb -->
+  <ul class="breadcrumb">
+    <li><a href="/lite/">首页</a> <span class="divider">/</span></li>
+    <li class="active">文章归档</li>
+  </ul>
+
+  <div class="row">
+    <!-- Main content: Year timeline -->
+    <div class="span8">
+      <div class="well">
+        <h2 style="margin-top: 0;">
+          时间线归档
+          <small class="pull-right" style="font-weight: normal; font-size: 13px; line-height: 32px;">
+            共 {posts.length} 篇文章
+          </small>
+        </h2>
+
+        {sortedYears.map(year => (
+          <div style="margin-bottom: 25px;">
+            <h3 style="border-bottom: 1px dotted #ded8cb; padding-bottom: 6px;">
+              📅 {year} 年 <small>({postsByYear[year].length} 篇)</small>
+            </h3>
+            <ul style="list-style: none; padding-left: 5px; margin: 0;">
+              {postsByYear[year].map(post => (
+                <li style="padding: 6px 0; border-bottom: 1px dashed #f0ede4;">
+                  <span class="muted" style="font-family: monospace; margin-right: 12px; font-size: 13px;">
+                    {formatDate(post.data.pubDate)}
+                  </span>
+                  <a href={`/lite/blog/${post.id}/`} style="font-size: 15px; font-weight: 500;">
+                    {post.data.title}
+                  </a>
+                  {post.data.category && (
+                    <span class="label pull-right" style="margin-top: 3px;">
+                      {post.data.category}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </div>
+
+    <!-- Right column: Categories anchor -->
+    <div class="span4">
+      <div class="well well-subtle">
+        <h4 style="margin-top: 0; border-bottom: 1px solid #dcd6c8; padding-bottom: 6px;">
+          按分类浏览
+        </h4>
+        {Object.entries(postsByCategory).map(([cat, catPosts]) => (
+          <div style="margin-bottom: 15px;" id={cat}>
+            <div style="font-weight: bold; margin-bottom: 5px;">
+              🏷️ {cat} <span class="badge pull-right">{catPosts.length}</span>
+            </div>
+            <ul style="list-style: none; padding-left: 10px; margin: 0 0 10px 0; font-size: 13px;">
+              {catPosts.map(p => (
+                <li style="padding: 2px 0;">
+                  <a href={`/lite/blog/${p.id}/`}>{p.data.title}</a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </div>
+  </div>
+</LiteLayout>

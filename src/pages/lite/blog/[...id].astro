@@ -1,0 +1,99 @@
+---
+import LiteLayout from "@/layouts/LiteLayout.astro";
+import { getBlogEntrySort } from "@/utils/contentUtils";
+import { render } from "astro:content";
+
+export async function getStaticPaths() {
+  const posts = await getBlogEntrySort("zh-cn");
+  return posts.map((entry, index) => {
+    return {
+      params: { id: entry.id },
+      props: {
+        entry,
+        prev: index < posts.length - 1 ? posts[index + 1] : null,
+        next: index > 0 ? posts[index - 1] : null,
+      },
+    };
+  });
+}
+
+const { entry, prev, next } = Astro.props;
+const { Content } = await render(entry);
+
+function formatDate(date: Date) {
+  const d = new Date(date);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+---
+
+<LiteLayout title={entry.data.title} description={entry.data.description} activeNav="home">
+  <!-- Breadcrumb -->
+  <ul class="breadcrumb">
+    <li><a href="/lite/">首页</a> <span class="divider">/</span></li>
+    <li><a href="/lite/archives/">归档</a> <span class="divider">/</span></li>
+    {entry.data.category && (
+      <li>
+        <a href={`/lite/archives/#${entry.data.category}`}>{entry.data.category}</a>
+        <span class="divider">/</span>
+      </li>
+    )}
+    <li class="active">{entry.data.title}</li>
+  </ul>
+
+  <!-- Main Article Box -->
+  <article class="well" style="padding: 25px 30px;">
+    <header style="margin-bottom: 20px; border-bottom: 1px solid #e2ded4; padding-bottom: 15px;">
+      <h1 style="margin-top: 0; margin-bottom: 10px; font-size: 26px; line-height: 34px;">
+        {entry.data.title}
+      </h1>
+      <div class="post-meta" style="font-size: 13px;">
+        <span>📅 发布于：{formatDate(entry.data.pubDate)}</span>
+        {entry.data.category && (
+          <span>🏷️ 分类：<a href={`/lite/archives/#${entry.data.category}`}>{entry.data.category}</a></span>
+        )}
+      </div>
+      {entry.data.description && (
+        <p class="muted" style="margin-top: 8px; font-style: italic; margin-bottom: 0;">
+          {entry.data.description}
+        </p>
+      )}
+    </header>
+
+    <!-- Post Body -->
+    <div class="post-content">
+      <Content />
+    </div>
+
+    <!-- Article Navigation -->
+    <div class="post-nav clearfix">
+      <div class="post-nav-prev">
+        {prev ? (
+          <div>
+            <small class="muted">&laquo; 上一篇</small><br />
+            <a href={`/lite/blog/${prev.id}/`}>{prev.data.title}</a>
+          </div>
+        ) : (
+          <div><small class="muted">已经是第一篇了</small></div>
+        )}
+      </div>
+      <div class="post-nav-next">
+        {next ? (
+          <div>
+            <small class="muted">下一篇 &raquo;</small><br />
+            <a href={`/lite/blog/${next.id}/`}>{next.data.title}</a>
+          </div>
+        ) : (
+          <div><small class="muted">已经是最后一篇了</small></div>
+        )}
+      </div>
+    </div>
+
+    <div style="text-align: center; margin-top: 25px; padding-top: 15px; border-top: 1px dotted #ded8cb;">
+      <a href="/lite/" class="btn">&laquo; 返回首页列表</a>
+      <a href="/lite/archives/" class="btn" style="margin-left: 10px;">查看全部归档</a>
+    </div>
+  </article>
+</LiteLayout>

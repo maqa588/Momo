@@ -1,0 +1,29 @@
+---
+import LiteLayout from "@/layouts/LiteLayout.astro";
+import { getSpec } from "@/utils/contentUtils";
+import { render } from "astro:content";
+
+const aboutPost = await getSpec("zh-cn", "about");
+let ContentComponent = null;
+if (aboutPost) {
+  const { Content } = await render(aboutPost);
+  ContentComponent = Content;
+}
+---
+
+<LiteLayout title="关于" description="关于本站与博主" activeNav="about">
+  <!-- Breadcrumb -->
+  <ul class="breadcrumb">
+    <li><a href="/lite/">首页</a> <span class="divider">/</span></li>
+    <li class="active">关于</li>
+  </ul>
+
+  <article class="well" style="padding: 25px 30px;">
+    <h2 style="margin-top: 0;">关于本站</h2>
+    <div class="post-content">
+      {ContentComponent ? <ContentComponent /> : (
+        <p>一个极简的个人博客，愿公平与博爱永世不灭，用冰冷的理性温暖世界。</p>
+      )}
+    </div>
+  </article>
+</LiteLayout>

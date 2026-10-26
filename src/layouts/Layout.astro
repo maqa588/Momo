@@ -137,6 +137,27 @@ const photoCoverOn = photoCoverEnabled();
 <html lang={pageLang} class="h-full" style={osStyle} {...osAttrs}>
 <head>
     <meta charset="UTF-8">
+    <!-- 旧版浏览器（如 Chromium 88 以下、IE、老 Safari 等不支持 CSS @layer）自动降级至 /lite/ 极简版 -->
+    <script is:inline data-swup-ignore-script>
+        (function() {
+            try {
+                if (location.search.indexOf("force=desktop") !== -1) return;
+                var isModern = typeof window.CSSLayerBlockRule !== "undefined";
+                if (!isModern) {
+                    var p = location.pathname || "/";
+                    var clean = p;
+                    if (clean.indexOf("/zh-cn") === 0) {
+                        clean = clean.substring(6);
+                    } else if (clean.indexOf("/en") === 0) {
+                        clean = clean.substring(3);
+                    }
+                    if (!clean || clean === "") clean = "/";
+                    var target = "/lite" + (clean === "/" ? "/" : clean);
+                    location.replace(target);
+                }
+            } catch (e) {}
+        })();
+    </script>
     <!-- data-swup-ignore-script：客户端路由（swup）每次换页会把文档里的内联脚本重放一遍，
          主题初始化只该跑一次（重复执行本身无害，但没必要，也避免以后改动踩坑） -->
     <script is:inline data-swup-ignore-script>

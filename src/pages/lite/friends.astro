@@ -1,0 +1,63 @@
+---
+import LiteLayout from "@/layouts/LiteLayout.astro";
+import { friendLinkConfig } from "@/config";
+---
+
+<LiteLayout title="友情链接" description="有趣的灵魂，常相往来" activeNav="friends">
+  <!-- Breadcrumb -->
+  <ul class="breadcrumb">
+    <li><a href="/lite/">首页</a> <span class="divider">/</span></li>
+    <li class="active">友情链接</li>
+  </ul>
+
+  <div class="well">
+    <h2 style="margin-top: 0;">
+      友情链接
+      <small>:: 有趣的灵魂与伙伴们</small>
+    </h2>
+    <p class="muted">
+      感谢在此相遇。排名不分先后。
+    </p>
+
+    <hr />
+
+    <div class="row">
+      {friendLinkConfig.map((friend) => (
+        <div class="span6" style="margin-bottom: 20px;">
+          <div class="well well-subtle clearfix" style="margin-bottom: 0; min-height: 90px;">
+            {friend.avatar && (
+              <div class="pull-left" style="margin-right: 15px;">
+                <img
+                  src={friend.avatar}
+                  alt={friend.name}
+                  width="54"
+                  height="54"
+                  class="img-polaroid img-rounded"
+                  style="display: block;"
+                />
+              </div>
+            )}
+            <div>
+              <h4 style="margin: 0 0 5px 0;">
+                <a href={friend.url} target="_blank" rel="noopener noreferrer">
+                  {friend.name} &raquo;
+                </a>
+              </h4>
+              <p class="muted" style="margin: 0; font-size: 13px; line-height: 18px;">
+                {friend.description || "暂无描述"}
+              </p>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+
+    <hr />
+    <div class="well well-subtle" style="margin-bottom: 0;">
+      <h4>🤝 友链交换</h4>
+      <p style="margin-bottom: 0; font-size: 13px;">
+        欢迎交换友情链接！如果您希望与本站互换链接，请在主站评论区或通过邮件与我联系。
+      </p>
+    </div>
+  </div>
+</LiteLayout>

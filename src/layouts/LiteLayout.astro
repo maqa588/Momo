@@ -1,0 +1,159 @@
+---
+import { siteConfig, profileConfig } from "@/config";
+
+interface Props {
+    title?: string;
+    description?: string;
+    activeNav?: "home" | "archives" | "about" | "friends" | "strophe";
+}
+
+const { title, description, activeNav = "home" } = Astro.props;
+
+const pageTitle = title
+    ? `${title} - ${siteConfig.title}`
+    : `${siteConfig.title} - ${siteConfig.subTitle}`;
+const pageDesc =
+    description || profileConfig.description || siteConfig.subTitle;
+
+// Calculate corresponding full-version desktop URL
+const currentPath = Astro.url.pathname;
+let desktopPath = currentPath.replace(/^\/lite/, "");
+if (!desktopPath || desktopPath === "") {
+    desktopPath = "/";
+}
+const desktopUrl = `${desktopPath}${desktopPath.includes("?") ? "&" : "?"}force=desktop`;
+---
+
+<!doctype html>
+<html lang="zh-CN">
+    <head>
+        <meta charset="utf-8" />
+        <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <!-- 现代浏览器检测：若支持现代 CSS 特性且未设置停留 lite 标记，自动切换回现代 Astro 模式 -->
+        <script is:inline>
+            (function () {
+                try {
+                    if (location.search.indexOf("force=lite") !== -1) {
+                        try {
+                            sessionStorage.setItem("force_lite", "1");
+                        } catch (err) {}
+                        return;
+                    }
+                    try {
+                        if (sessionStorage.getItem("force_lite") === "1")
+                            return;
+                    } catch (err) {}
+
+                    var isModern = typeof window.CSSLayerBlockRule !== "undefined";
+                    if (isModern) {
+                        var p = location.pathname;
+                        var target = p.replace(/^\/lite/, "");
+                        if (!target || target === "") {
+                            target = "/";
+                        }
+                        location.replace(target);
+                    }
+                } catch (e) {}
+            })();
+        </script>
+        <title>{pageTitle}</title>
+        <meta name="description" content={pageDesc} />
+        <link rel="icon" href={siteConfig.favicon} />
+        <!-- Pure static CSS for legacy browsers -->
+        <link rel="stylesheet" href="/lite/css/lite.css" />
+        <!--[if lt IE 9]>
+  <script>
+    (function(){var e="abbr,article,aside,audio,canvas,datalist,details,figure,footer,header,hgroup,mark,menu,meter,nav,output,progress,section,time,video,main".split(",");for(var t=0;t<e.length;t++){document.createElement(e[t])}})();
+  </script>
+  <![endif]-->
+    </head>
+    <body>
+        <!-- Top Switch Notice Banner -->
+        <div class="compat-banner">
+            📟 正在使用极简阅读模式（兼容老旧浏览器与墨水屏设备）。
+            <a
+                href={desktopUrl}
+                onclick="try{sessionStorage.removeItem('force_lite');}catch(e){}"
+                title="如果您的浏览器较新，可体验完整视觉特效"
+            >
+                💻 切换到现代完整版
+            </a>
+        </div>
+
+        <!-- Navbar -->
+        <header class="navbar container">
+            <div class="navbar-inner">
+                <a class="brand" href="/lite/">
+                    {siteConfig.title}
+                </a>
+                <ul class="nav">
+                    <li class={activeNav === "home" ? "active" : ""}>
+                        <a href="/lite/">首页</a>
+                    </li>
+                    <li class={activeNav === "archives" ? "active" : ""}>
+                        <a href="/lite/archives/">归档</a>
+                    </li>
+                    <li class={activeNav === "strophe" ? "active" : ""}>
+                        <a href="/lite/strophe/">活字</a>
+                    </li>
+                    <li class={activeNav === "friends" ? "active" : ""}>
+                        <a href="/lite/friends/">友链</a>
+                    </li>
+                    <li class={activeNav === "about" ? "active" : ""}>
+                        <a href="/lite/about/">关于</a>
+                    </li>
+                </ul>
+                <ul class="nav pull-right">
+                    <li>
+                        <a href="/rss.xml" target="_blank">
+                            RSS
+                        </a>
+                    </li>
+                </ul>
+            </div>
+        </header>
+
+        <!-- Main Content Slot -->
+        <main class="container">
+            <slot />
+        </main>
+
+        <!-- Footer -->
+        <footer class="lite-footer container">
+            <div class="footer-links">
+                <a href="/lite/">首页</a> |<a href="/lite/archives/">归档</a> |
+                <a href="/lite/friends/">友链</a> |
+                <a href="/lite/about/">关于</a> |
+                <a
+                    href={desktopUrl}
+                    onclick="try{sessionStorage.removeItem('force_lite');}catch(e){}"
+                >
+                    现代版
+                </a>{" "}
+                |<a href="/rss.xml">RSS订阅</a>
+            </div>
+            <div>
+                © {profileConfig.startYear} - {new Date().getFullYear()}{" "}
+                <a href="/lite/">{profileConfig.name}</a>. 保持简单，兼容致远。
+            </div>
+            <div style="margin-top: 6px; font-size: 11px;">
+                <a
+                    href="https://beian.miit.gov.cn/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                >
+                    辽ICP备2024034629号-2
+                </a>
+                &nbsp;|&nbsp;
+                <a
+                    href="http://www.beian.gov.cn/portal/registerSystemInfo?recordcode=21100202000254"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                >
+                    辽公网安备21100202000254号
+                </a>
+            </div>
+        </footer>
+    </body>
+</html>

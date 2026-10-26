@@ -123,6 +123,12 @@ export const friendLinkConfig: FriendLink[] = [
         avatar: 'https://avatars.githubusercontent.com/u/44914786',
         url: 'https://astro.build',
         description: 'Build fast websites, faster.'
+    },
+    {
+        name: "Nerf",
+        avatar: "",
+        url: "https://nerf.org.cn",
+        description: "Nerf 发射器"
     }
     // Add more friend links here
 ]

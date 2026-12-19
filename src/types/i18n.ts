@@ -4,6 +4,7 @@ export type CoverConfig = {
         archive: string;
         about: string;
         friends: string;
+        memos: string;
         strophe: string;
     };
     subTitle: {
@@ -11,6 +12,7 @@ export type CoverConfig = {
         archive: string;
         about: string;
         friends: string;
+        memos: string;
         strophe: string;
     };
 }

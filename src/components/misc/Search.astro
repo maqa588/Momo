@@ -1,17 +1,11 @@
 ---
-import type { SearchResult } from "@/global"
-import { baseUrl } from "@utils/urlUtils";
-import { getEntry, render } from 'astro:content'
 import { i18n } from "astro:config/client";
 import i18nit from "@i18n/translation";
-
-
 
 const currentLang = Astro.currentLocale || i18n!.defaultLocale;
 const t = i18nit(currentLang);
 
-// 搜索弹窗在 swup 容器之外，不会随换页重建：把**每种语言**的文案一起渲染进 data 属性，
-// 由脚本里的 syncSearchLocale() 在每次换页后按当前地址（语言）挑出该用的那一份。
+// 弹窗在 swup 容器外、换页不重建：每种语言的文案一起渲染进 data 属性，由 syncSearchLocale() 按当前地址挑一份
 const localeCodes: string[] = (i18n?.locales ?? [currentLang]).map((l) =>
   typeof l === 'string' ? l : l.path,
 );
@@ -22,232 +16,219 @@ const translationsByLocale = Object.fromEntries(
       code,
       {
         placeholder: tr("search.placeholder"),
-        error: tr("search.error"),
         noresult: tr("search.noresult"),
+        error: tr("search.error"),
+        label: tr("search.label"),
+        hint: tr("search.hint"),
+        searching: tr("search.searching"),
+        tip: tr("search.tip"),
+        devHint: tr("search.devHint"),
+        page: tr("search.page"),
+        suggestions: tr("search.suggestions"),
       },
     ];
   }),
 );
-
-const fakeResult: SearchResult[] = [
-	{
-		url: baseUrl("/"),
-		meta: {
-			title: "This Is a Fake Search Result",
-		},
-		excerpt:
-			"Because the search cannot work in the <mark>dev</mark> environment.",
-	},
-	{
-		url: baseUrl("/"),
-		meta: {
-			title: "If You Want to Test the Search",
-		},
-		excerpt: "Try running <mark>pnpm build && pnpm preview</mark> instead.",
-  }
-]
 ---
-<!--
-  层级：z-[1100] 必须高于右下角 FabMenu（#fabMenu 为 z-[1000]，其目录面板 z-[1001]
-  是在 FAB 自己的层叠上下文里，所以盖过 1000 即可），否则遮罩与弹窗会压在 FAB 下面，
-  浮动按钮会浮在遮罩之上；同时保持在图片灯箱（z-2000）之下。
--->
-<div id="search-modal" data-i18n-search={JSON.stringify(translationsByLocale)} data-fake-results={JSON.stringify(fakeResult)} class="fixed inset-0 z-[1100] opacity-0 pointer-events-none">
+
+<!-- 层级：必须高于 FabMenu（#fabMenu z-[1000]）、低于图片灯箱（z-2000）；关闭态带 inert，打开时由 openModal 摘掉 -->
+<div
+  id="search-modal"
+  role="dialog"
+  aria-modal="true"
+  aria-label={t("search.label")}
+  data-i18n-search={JSON.stringify(translationsByLocale)}
+  class="fixed inset-0 z-[var(--momo-z-modal)] opacity-0 pointer-events-none"
+  inert
+>
   <div class="absolute inset-0 modal-backdrop opacity-0" aria-hidden="true"></div>
 
-  <div class="fixed inset-0 flex items-start justify-center p-4 pt-[25vh]">
-    <div class="search-modal-content bg-[var(--bg-color)] rounded-xl shadow-xl w-full max-w-2xl border border-[var(--button-border-color)] overflow-hidden scale-90 opacity-0 flex flex-col max-h-[40vh]">
+  <div class="search-modal-wrap fixed inset-0 flex items-start justify-center p-4">
+    <div class="search-modal-content momo-panel w-full max-w-2xl overflow-hidden scale-90 opacity-0 flex flex-col max-h-[60vh]">
       <div class="flex items-center p-4 border-b border-[var(--button-border-color)]">
-        <svg class="w-5 h-5 text-[var(--text-color-70)] mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+        <svg class="w-5 h-5 text-[var(--text-color-70)] mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
         </svg>
-        <input 
-          type="text" 
+        <input
+          type="text"
           id="search-input"
+          role="combobox"
+          aria-expanded="false"
+          aria-controls="search-results-list"
+          aria-autocomplete="list"
+          autocomplete="off"
+          spellcheck="false"
           placeholder={t("search.placeholder")+"..."}
-          class="w-full bg-transparent border-0 focus:ring-0 focus:outline-none  text-[var(--text-color)]"
+          class="w-full bg-transparent border-0 focus:ring-0 focus:outline-none text-[var(--text-color)]"
         />
-        <button id="close-search" class="ml-2 p-2 text-[var(--text-color-70)] rounded-lg hover:bg-[var(--button-hover-color)] active:bg-[var(--button-hover-color)]" aria-label="Close Search">
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+        <button id="close-search" class="ml-2 momo-btn momo-btn--ghost momo-btn--icon" aria-label={t("search.label")}>
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
           </svg>
         </button>
       </div>
-      <!-- #search-results 是滚动容器（由 OverlayScrollbars 接管），
-           #search-results-list 才是真正被 innerHTML 重写的目标。
-           ⚠️ 两者必须分开：OS 会在容器里插入自己的包装层
-           （data-overlayscrollbars-padding / -content），而 innerHTML 赋值会把
-           这些包装层一起冲掉，实例当场失效。写到 list 上就只换它的子节点，
-           OS 的结构完好，内容变化由它自己的 MutationObserver 接手。 -->
+
+      <!-- #search-results 由 OverlayScrollbars 接管，#search-results-list 才是重写目标。
+           ⚠️ 两层必须分开：重写容器会冲掉 OS 的包装层（data-overlayscrollbars-*），实例当场失效。 -->
       <div id="search-results" class="overflow-y-auto flex-grow">
-        <div id="search-results-list">
-          <!-- data-search-hint：还停留在「默认提示」状态时，换页/换语言后要按当前语言改文案；
-               已经是搜索结果时不动（见 syncSearchLocale） -->
+        <div id="search-results-list" role="listbox" aria-label={t("search.label")}>
+          <!-- data-search-hint：仍是默认提示态，换页 / 换语言后按当前语言改文案 -->
           <div class="p-8 text-center text-[var(--text-color-70)]" data-search-hint>
-            <p>{t("search.placeholder")}</p>
+            <p>{t("search.hint")}</p>
           </div>
         </div>
+      </div>
+      <div class="search-footer">
+        <span class="search-footer-tip" data-search-tip>{t("search.tip")}</span>
       </div>
     </div>
   </div>
 </div>
 
 <script>
-import { registerPageInit } from '@utils/pageInit';
-import { currentLangFromUrl } from '@utils/locale';
-import { lockPageScroll, unlockPageScroll } from '@utils/scrollLock';
+import { registerPageInit } from '@utils/client/pageInit';
 
-/**
- * 搜索弹窗在 swup 容器之外、不会随换页重建，所以：
- * 1. 文案（placeholder / 空结果 / 出错）按**当前地址推导出的语言**重新挑一份
- *    （构建时每种语言的文案都渲染进了 #search-modal 的 data-i18n-search）；
- * 2. 挑出来的那份挂到 window 上，给下面那个 is:inline 的脚本用（它不能 import）。
- */
-function syncSearchLocale() {
+// 搜索弹窗的逻辑（渲染 / 键盘 / 索引，约 16 KB）不随页面加载：这里只留引导，
+// 首次点击按钮 / 悬停 / Ctrl+K / `/` / `?q=` 深链时才 import 真正的模块。
+type SearchModule = typeof import('@utils/search/modal');
+
+let mod: SearchModule | null = null;
+let pending: Promise<SearchModule> | null = null;
+
+function loadSearch(): Promise<SearchModule> {
+  if (mod) return Promise.resolve(mod);
+  // 动态 import 一定在微任务里 resolve，installSearchModal 里的 registerPageInit
+  // 不会插进正在执行的 pageInit 迭代
+  pending ??= import('@utils/search/modal').then((m) => {
+    m.installSearchModal();
+    mod = m;
+    return m;
+  });
+  return pending;
+}
+
+function isOpen(): boolean {
   const modal = document.getElementById('search-modal');
-  if (!modal) return;
+  return Boolean(modal && !modal.classList.contains('opacity-0'));
+}
 
-  let byLocale;
+let opening = false;
+
+async function openSearch(): Promise<void> {
+  if (opening || isOpen()) return;
+  opening = true;
   try {
-    byLocale = JSON.parse(modal.getAttribute('data-i18n-search') || '{}');
-  } catch {
+    const m = await loadSearch();
+    m.openSearchModal();
+  } catch (error) {
+    // 模块加载失败（离线 / 资源缺失）：搜索不可用，但不该把异常抛给用户
+    console.error('[search] 搜索模块加载失败', error);
+    pending = null;
+  } finally {
+    opening = false;
+  }
+}
+
+/** 悬停 / 聚焦按钮：把模块与索引一起预取，真正点开时不必再等 */
+function prefetch(): void {
+  void loadSearch()
+    .then((m) => m.prefetchIndex())
+    .catch(() => {
+      pending = null;
+    });
+}
+
+// 全站快捷键：模块还没加载时由这里兜住（加载后交给模块自己的 keydown）
+function onGlobalKeydown(event: KeyboardEvent): void {
+  if (mod || isOpen()) return;
+
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    void openSearch();
     return;
   }
-
-  const tr = byLocale[currentLangFromUrl()] || Object.values(byLocale)[0];
-  if (!tr) return;
-  window.__momoSearchTranslations = tr;
-
-  const input = document.getElementById('search-input');
-  if (input) input.placeholder = `${tr.placeholder}...`;
-
-  // 只改「默认提示」那一份；已经显示搜索结果 / 无结果时不要覆盖用户看到的内容
-  const hint = document.getElementById('search-results')?.querySelector('[data-search-hint] p');
-  if (hint) hint.textContent = tr.placeholder;
+  if (event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    const target = event.target;
+    const typing =
+      target instanceof HTMLElement &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable);
+    if (typing) return;
+    event.preventDefault();
+    void openSearch();
+  }
 }
 
-function initSearchModal() {
-  const searchButton = document.getElementById('search-button');
-  const searchModal = document.getElementById('search-modal');
-  const closeSearch = document.getElementById('close-search');
-  const searchInput = document.getElementById('search-input');
-  const modalBackdrop = searchModal?.firstElementChild;
-  const modalContent = searchModal?.querySelector('.search-modal-content');
+document.addEventListener('keydown', onGlobalKeydown);
 
-  if (!searchButton || !searchModal) return;
+function initSearchBoot(): void {
+  const button = document.getElementById('search-button');
 
-  // 换页时本脚本会重新执行：先解绑上一次挂在 document 上的 keydown
-  window.__momoSearchModal?.cleanup?.();
+  if (button) {
+    button.onclick = (event) => {
+      event.preventDefault();
+      void openSearch();
+    };
 
-  // 定时器挂在**元素**上而不是闭包变量里：弹窗在 swup 容器外、换页不重建，
-  // 而 initSearchModal 每次换页都会重建闭包（记在闭包里换页后就找不到了）。
-  const modalEl = searchModal as HTMLElement & { __closeTimer?: ReturnType<typeof setTimeout> };
-
-  // 弹窗打开时锁住整页滚动（锁 <html>，见 @utils/scrollLock）：
-  // 遮罩与弹窗都不是滚动容器，滚轮 / 键盘会直接穿透到后面的页面。
-  // 锁是计数式的，所以「是否已上锁」必须记在元素 dataset 上（闭包每次换页都重建），
-  // 只在状态真的翻转时加减，否则会把并存的抽屉 / 灯箱锁一起打穿。
-  const setPageScrollLocked = (locked: boolean) => {
-    const state = locked ? '1' : '0';
-    if (searchModal.dataset.scrollLocked === state) return;
-    searchModal.dataset.scrollLocked = state;
-    if (locked) lockPageScroll();
-    else unlockPageScroll();
-  };
-
-  const openModal = () => {
-    clearTimeout(modalEl.__closeTimer);
-    searchModal.classList.remove('opacity-0', 'pointer-events-none');
-    searchModal.offsetHeight;
-    requestAnimationFrame(() => {
-      modalBackdrop?.classList.remove('opacity-0');
-      modalBackdrop?.classList.add('show');
-      modalContent?.classList.remove('scale-90', 'opacity-0');
-      modalContent?.classList.add('scale-100');
-    });
-    setTimeout(() => searchInput?.focus(), 240);
-    setPageScrollLocked(true);
-  };
-
-  const closeModal = () => {
-    requestAnimationFrame(() => {
-      modalBackdrop?.classList.add('opacity-0');
-      modalBackdrop?.classList.remove('show');
-      modalContent?.classList.add('scale-90', 'opacity-0');
-      modalContent?.classList.remove('scale-100');
-    });
-    clearTimeout(modalEl.__closeTimer);
-    modalEl.__closeTimer = setTimeout(() => {
-      searchModal.classList.add('opacity-0', 'pointer-events-none');
-      // 等淡出结束再解锁：解锁早了，淡出的这几百毫秒里滚轮又能滚到后面的页面
-      setPageScrollLocked(false);
-    }, 240);
-  };
-
-  // 搜索按钮在 swup 容器外的顶栏里，用 onclick 赋值保证幂等
-  searchButton.onclick = openModal;
-  if (closeSearch) closeSearch.onclick = closeModal;
-  searchModal.onclick = (e) => {
-    if (!modalContent?.contains(e.target)) closeModal();
-  };
-
-  const onKeyDown = (e) => {
-    if (e.key === 'Escape' && !searchModal.classList.contains('opacity-0')) {
-      closeModal();
+    // 悬停 / 聚焦只绑一次（顶栏在 swup 容器外、不重建）
+    if (button.dataset.prefetchBound !== '1') {
+      button.dataset.prefetchBound = '1';
+      button.addEventListener('pointerenter', prefetch, { passive: true });
+      button.addEventListener('focus', prefetch);
     }
-  };
-  document.addEventListener('keydown', onKeyDown);
+  }
 
-  // 换页开始时收掉搜索弹窗：它在 swup 容器外不会重建，
-  // 而点搜索结果里的链接不会关掉它（以前靠整页替换复位）
-  const onVisitStart = () => closeModal();
-  document.addEventListener('swup:visit:start', onVisitStart);
-
-  window.__momoSearchModal = {
-    cleanup() {
-      document.removeEventListener('keydown', onKeyDown);
-      document.removeEventListener('swup:visit:start', onVisitStart);
-    },
-  };
+  // `?q=` 深链（SearchAction 结构化数据也指向它）：直接加载模块，打开由模块自己的 openFromDeepLink 完成
+  if (new URLSearchParams(window.location.search).get('q')?.trim()) {
+    void loadSearch().catch(() => {
+      pending = null;
+    });
+  }
 }
 
-// 首屏 + 每次换页（swup 下首屏不会有 astro:page-load，见 @utils/pageInit）
-registerPageInit(syncSearchLocale);
-registerPageInit(initSearchModal);
+// 首屏 + 每次换页（swup 下首屏不会有 astro:page-load，见 @utils/client/pageInit）
+registerPageInit(initSearchBoot);
 </script>
 
-
 <style>
-  /* 遮罩只动画 opacity：backdrop-filter 逐帧插值会持续触发合成与重绘，
-     模糊值固定为 2px（与原动画的终值一致），观感基本不变 */
+  /* 遮罩只动 opacity；模糊固定 2px */
   @keyframes backdropFadeIn {
     from { opacity: 0; }
     to { opacity: 1; }
   }
-  
+
   @keyframes backdropFadeOut {
     from { opacity: 1; }
     to { opacity: 0; }
   }
-  
+
   .modal-backdrop {
     background-color: rgba(0, 0, 0, 0.3);
-    /* 注意：构建时的 CSS 压缩器会把 backdrop-filter 与 -webkit-backdrop-filter
-       当作同一属性合并、只保留后写的那条，所以标准属性必须单独放进 @supports。 */
+    /* ⚠️ 压缩器会合并 backdrop-filter 与 -webkit- 前缀版，标准属性必须单独放进 @supports */
     -webkit-backdrop-filter: blur(2px);
-    transition: opacity 0.3s ease-out;
+    transition: opacity var(--momo-t-base) var(--momo-ease-out);
   }
 
-  /* 弹窗本体：从 90% 弹出到 100%，带轻微过冲（--momo-ease-pop）。
-     过渡写在 CSS 里而不是用 Tailwind 的 `transition duration-300`：
-     那里是默认 ease、300ms，弹出来「软塌塌」的。
-     ⚠️ scale-90 / scale-100 在 Tailwind v4 里改的是 `scale` 属性，不是 transform，
-     所以这里必须单独列 scale，否则只有透明度在动、缩放是硬跳。 */
+  /* 弹窗本体：90% → 100% 弹出，带轻微过冲（--momo-ease-pop）
+     ⚠️ Tailwind v4 的 scale-90 / scale-100 改的是 scale 属性，必须单独过渡 scale */
   .search-modal-content {
     transition:
-      transform 240ms var(--momo-ease-pop),
-      scale 240ms var(--momo-ease-pop),
-      opacity 200ms var(--momo-ease-out);
+      transform var(--momo-t-base) var(--momo-ease-pop),
+      scale var(--momo-t-base) var(--momo-ease-pop),
+      opacity var(--momo-t-base) var(--momo-ease-out);
+  }
+
+  /* 弹窗距顶部：桌面 25vh；移动端往上收一档，不要离屏幕顶部太远 */
+  .search-modal-wrap {
+    padding-top: 25vh;
+  }
+
+  @media (max-width: 640px) {
+    .search-modal-wrap {
+      padding-top: 16vh;
+    }
   }
 
   @supports (backdrop-filter: blur(1px)) {
@@ -255,190 +236,204 @@ registerPageInit(initSearchModal);
       backdrop-filter: blur(2px);
     }
   }
-  
+
   .modal-backdrop.show {
-    animation: backdropFadeIn 0.3s ease-out forwards;
+    animation: backdropFadeIn var(--momo-t-base) var(--momo-ease-out) forwards;
   }
-  
+
   .modal-backdrop:not(.show) {
-    animation: backdropFadeOut 0.3s ease-out forwards;
+    animation: backdropFadeOut var(--momo-t-base) var(--momo-ease-out) forwards;
   }
-  
+
   #search-input::-webkit-input-placeholder {
     color: var(--text-color-70);
   }
-  
+
   #search-input::-moz-placeholder {
     color: var(--text-color-70);
   }
 </style>
 
-<script is:inline data-swup-ignore-script>
-// data-swup-ignore-script：swup 换页时会重放文档里的内联脚本，而这个脚本
-// 只该执行一次（搜索弹窗在容器外，重复执行只会让 astro:page-load 监听器成倍累积）。
-//
-// ⚠️ 这里不能用 define:vars 注入 fakeResult / translations：Astro 会丢掉 define:vars
-// 内联脚本上的其它属性（包括 data-swup-ignore-script），脚本就会被反复重放。
-// 构建期的值统一放在 #search-modal 的 data-* 上（data-i18n-search / data-fake-results）。
-//
-// 文案在运行时按当前语言取：syncSearchLocale()（上面那个模块脚本）会把当前语言那份
-// 挂到 window.__momoSearchTranslations；它还没跑时退回 data-i18n-search 里查一份。
-function tr() {
-  if (window.__momoSearchTranslations) return window.__momoSearchTranslations;
-  try {
-    const all = JSON.parse(document.getElementById('search-modal')?.getAttribute('data-i18n-search') || '{}');
-    const lang = (document.documentElement.lang || '').toLowerCase();
-    const hit = Object.entries(all).find(([code]) => code.toLowerCase() === lang) || Object.entries(all)[0];
-    if (hit) {
-      window.__momoSearchTranslations = hit[1];
-      return hit[1];
-    }
-  } catch {
-    /* 忽略：退回下面的兜底文案 */
-  }
-  return { placeholder: 'Search', error: 'Search failed', noresult: 'No results' };
-}
-
-/** 开发环境（或索引未加载成功）时用的假数据 */
-function fakeResults() {
-  try {
-    return JSON.parse(document.getElementById('search-modal')?.getAttribute('data-fake-results') || '[]');
-  } catch {
-    return [];
-  }
-}
-
-function initPagefindSearch() {
-  const searchInput = document.getElementById('search-input');
-  const searchResults = document.getElementById('search-results');
-  // innerHTML 只写到 list 上：#search-results 是 OverlayScrollbars 的宿主，
-  // 直接重写它的 innerHTML 会把 OS 的包装层一起冲掉（见上面标记处的说明）
-  const searchList = document.getElementById('search-results-list');
-  
-  if (!searchInput || !searchResults || !searchList) return;
-
-  // 避免重复绑定
-  if (searchInput.dataset.bound === 'true') return;
-  searchInput.dataset.bound = 'true';
-
-  let searchTimeout;
-
-  searchInput.addEventListener('input', (e) => {
-    const query = e.target.value.trim();
-    clearTimeout(searchTimeout);
-    
-    searchTimeout = setTimeout(() => {
-      if (query.length > 0) {
-        performSearch(query);
-      } else {
-        // 清空或显示默认状态（data-search-hint 让换页时的语言同步认得这块提示）
-        searchList.innerHTML = `
-          <div class="p-8 text-center text-[var(--text-color-70)]" data-search-hint>
-            <p>${tr().placeholder}</p>
-          </div>
-        `;
-      }
-    }, 300);
-  });
-}
-
-// 等待 Pagefind 就绪：Header 里的加载器会派发 pagefind-ready 事件
-// （原实现监听的是 pagefindready，名字对不上，所以永远等不到通知）
-function waitForPagefind(timeout = 4000) {
-  if (window.pagefind) return Promise.resolve(window.pagefind);
-  return new Promise((resolve) => {
-    const done = () => {
-      document.removeEventListener('pagefind-ready', done);
-      resolve(window.pagefind ?? null);
-    };
-    document.addEventListener('pagefind-ready', done, { once: true });
-    setTimeout(done, timeout);
-  });
-}
-
-async function performSearch(query) {
-  const searchList = document.getElementById('search-results-list');
-  const pagefind = window.pagefind ?? (await waitForPagefind());
-
-  // 开发环境（或索引未加载成功）时退回假数据
-  const isDev = !pagefind;
-
-  if (isDev) {
-    displayResults(fakeResults());
-  } else {
-    // 只需要初始化一次：重复调用 search() 即可，不必每次 destroy + init
-    try {
-      const searchResultsData = await pagefind.search(query);
-
-      // 并发取回每条结果的数据（原来是逐条 await，串行等待）
-      const results = (await Promise.all(
-        searchResultsData.results.map(async (result) => {
-          const data = await result.data();
-          return {
-            url: data.url,
-            meta: { title: data.meta.title },
-            excerpt: data.excerpt
-          };
-        })
-      ));
-
-      displayResults(results);
-    } catch (error) {
-      console.error('Search failed:', error);
-      searchList.innerHTML = `
-        <div class="p-8 text-center text-red-500">
-          <p>${tr().error}</p>
-        </div>
-      `;
-    }
-  }
-}
-
-function displayResults(results) {
-  // 只重写 #search-results-list：#search-results 是 OverlayScrollbars 的宿主，
-  // 直接写它的 innerHTML 会把 OS 的包装层冲掉（见 initPagefindSearch 的说明）
-  const searchList = document.getElementById('search-results-list');
-  if (!searchList) return;
-
-  if (results.length === 0) {
-    searchList.innerHTML = `
-      <div class="p-8 text-center text-[var(--text-color-70)]">
-        <p>${tr().noresult}</p>
-      </div>
-    `;
-    return;
-  }
-
-  searchList.innerHTML = results.map(result => `
-    <div class="p-4 border-b border-[var(--button-border-color)] hover:bg-[var(--button-hover-color)]">
-      <a href="${result.url}" class="block no-underline">
-        <h3 class="text-lg font-semibold text-[var(--text-color)] mb-2">${result.meta.title}</h3>
-        <p class="text-[var(--text-color-70)] text-sm">${result.excerpt}</p>
-      </a>
-    </div>
-  `).join('');
-}
-
-// ========== 初始化逻辑 ==========
-document.addEventListener('pagefind-ready', () => {
-  // console.log('Pagefind is ready');
-});
-document.addEventListener('pagefindloaderror', () => {
-  console.log('Pagefind failed to load, search functionality will not work');
-});
-
-// swup 下首屏不会派发 astro:page-load，所以这里先跑一次；
-// 监听 astro:page-load 只是兜底（dataset.bound 保证不会重复绑定）
-initPagefindSearch();
-document.addEventListener('astro:page-load', initPagefindSearch);
-</script>
-
-
 <style is:global>
-mark {
-  background-color: #ffeb3b00;
-  color: var(--link-color);
-  padding: 0 2px;
-  font-weight: 600;
-}
+  /* 结果行由脚本动态创建，样式必须走全局（Astro 的 scoped style 只作用于模板节点） */
+  .search-hit {
+    display: block;
+    padding: var(--momo-space-3) var(--momo-space-4);
+    text-decoration: none;
+    color: inherit;
+    outline: none;
+    transition: background-color var(--momo-t-fast) var(--momo-ease-out);
+  }
+
+  /* 文章之间的分隔：整行长线正好压到弹窗两侧，只在每条结果组的行顶（首行不画） */
+  .search-hit--head {
+    position: relative;
+  }
+
+  .search-hit--head::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto;
+    height: 1px;
+    background-color: var(--button-border-color);
+  }
+
+  .search-hit--head:first-child::before {
+    display: none;
+  }
+
+  .search-hit:hover,
+  .search-hit:active,
+  .search-hit.is-active {
+    background-color: var(--button-hover-color);
+  }
+
+  .search-hit:focus-visible {
+    background-color: var(--button-hover-color);
+    box-shadow: inset 0 0 0 2px var(--link-color);
+  }
+
+  /* 分组头：同一篇文章的第一条，字号略大、底部没有分隔线（下面的段落行才分隔） */
+  .search-hit--group {
+    padding-bottom: var(--momo-space-1);
+  }
+
+  /* 段落行：缩进一档，视觉上从属于上面的文章标题；
+     同一篇文章内部的段落之间用短线分隔（左右都留出间距、不和弹窗边框相连），
+     最后一段与下一篇文章之间交给文章头的长线，不再画短线 */
+  .search-hit--child {
+    position: relative;
+    padding-top: var(--momo-space-1);
+    padding-left: calc(var(--momo-space-4) + var(--momo-space-4));
+  }
+
+  .search-hit--child + .search-hit--child::before {
+    content: '';
+    position: absolute;
+    inset: 0 calc(var(--momo-space-4) * 2) auto calc(var(--momo-space-4) * 2);
+    height: 1px;
+    background-color: color-mix(in srgb, var(--button-border-color) 55%, transparent);
+  }
+
+  .search-hit-head {
+    display: flex;
+    align-items: baseline;
+    gap: var(--momo-space-2);
+    min-width: 0;
+    margin-bottom: var(--momo-space-1);
+  }
+
+  .search-hit-title {
+    flex-shrink: 0;
+    max-width: 70%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--momo-font-size-md);
+    font-weight: var(--momo-font-weight-semibold);
+    color: var(--text-color);
+  }
+
+  .search-hit-trail {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--momo-font-size-xs);
+    color: var(--text-color-30);
+  }
+
+  /* 段落行的标题路径：整行都是路径，可以占满宽度 */
+  .search-hit-trail--path {
+    flex: 1;
+    max-width: 100%;
+  }
+
+  .search-group-count {
+    flex-shrink: 0;
+    padding: 0 var(--momo-space-2);
+    border-radius: var(--momo-radius-pill);
+    background-color: var(--button-hover-color);
+    color: var(--text-color-70);
+    font-size: var(--momo-font-size-2xs);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .search-hit-snippet {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    font-size: var(--momo-font-size-sm);
+    line-height: var(--momo-leading-normal);
+    color: var(--text-color-70);
+  }
+
+  .search-empty {
+    padding: var(--momo-space-3) var(--momo-space-4) var(--momo-space-4);
+  }
+
+  .search-section-title {
+    font-size: var(--momo-font-size-xs);
+    font-weight: var(--momo-font-weight-semibold);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-color-30);
+    margin-bottom: var(--momo-space-2);
+  }
+
+  .search-empty-title {
+    margin-bottom: var(--momo-space-4);
+    text-align: center;
+    color: var(--text-color-70);
+  }
+
+  .search-suggestions {
+    display: flex;
+    flex-direction: column;
+    gap: var(--momo-space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .search-suggestion {
+    display: block;
+    padding: var(--momo-space-1) 0;
+    color: var(--link-color);
+    font-size: var(--momo-font-size-sm);
+    text-decoration: none;
+  }
+
+  .search-suggestion:hover,
+  .search-suggestion:active {
+    text-decoration: underline;
+  }
+
+  .search-footer {
+    display: flex;
+    align-items: center;
+    /* 只剩快捷键提示，始终贴右 */
+    justify-content: flex-end;
+    padding: var(--momo-space-2) var(--momo-space-4);
+    border-top: 1px solid var(--button-border-color);
+    font-size: var(--momo-font-size-xs);
+    color: var(--text-color-30);
+  }
+
+  /* 移动端用不到快捷键提示：整行收掉，否则会留下一条空边框 */
+  @media (max-width: 640px) {
+    .search-footer {
+      display: none;
+    }
+  }
+
+  /* 结果摘要里的 <mark>：只换色、不加底色 */
+  mark {
+    background-color: transparent;
+    color: var(--link-color);
+    padding: 0 1px;
+    font-weight: var(--momo-font-weight-semibold);
+  }
 </style>

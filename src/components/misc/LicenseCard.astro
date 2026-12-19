@@ -5,7 +5,7 @@ import { licenseConfig, profileConfig } from '@/config';
 import { Icon } from "astro-icon/components"
 import { i18n } from "astro:config/client";
 import i18nit from "@i18n/translation";
-import { formatFullDate } from '@/utils/time'
+import { formatFullDate } from '@/utils/content/time'
 
 interface Props {
     title: string;
@@ -14,11 +14,13 @@ interface Props {
     url?: string;
     class?: string;
     license?: LicenseConfig;
+    private?: boolean;
 }
 
 
 const { title, pubDate, author, url, license } = Astro.props;
-const className = Astro.props.class;
+const isPrivate = Astro.props.private ?? false;
+const className = Astro.props.class ?? '';
 
 const currentLang = Astro.currentLocale || i18n!.defaultLocale;
 const t = i18nit(currentLang);
@@ -28,25 +30,25 @@ const postLicense = license ?? licenseConfig;
 const postAuthor = author ?? profileConfig.name;
 ---
 
-<div data-aos="fade-up" class={`relative transition rounded overflow-hidden text-[var(--text-color)] bg-[var(--button-hover-color)] py-5 px-6 ${className}`}>
-    <div class="transition font-bold">
+<div data-reveal="rise" class={`momo-card relative py-5 px-6 ${className}`}>
+    <div class="transition font-bold" data-private-title={isPrivate ? '' : undefined}>
         {title}
     </div>
-    <a href={postUrl} class="transition-colors text-sm py-1 font-bold text-[var(--text-color-70)] hover:text-[var(--link-color)]">
+    <a href={postUrl} class="block min-w-0 py-1 text-sm font-bold text-[var(--text-color-70)] break-all transition-colors hover:text-[var(--link-color)] active:text-[var(--link-color)]">
         {postUrl}
     </a>
-    <div class="flex gap-6 mt-3 text-sm">
-        <div>
+    <div class="mt-3 flex flex-wrap gap-x-6 gap-y-3 text-sm">
+        <div class="min-w-0">
             <div class="transition text-[var(--text-color-70)]">{t("license.author")}</div>
-            <div class="transition text-[var(--text-color)] font-bold">{postAuthor}</div>
+            <div class="transition text-[var(--text-color)] font-bold break-words">{postAuthor}</div>
         </div>
-        <div>
+        <div class="min-w-0">
             <div class="transition text-[var(--text-color-70)]">{t("license.publishon")}</div>
             <div class="transition text-[var(--text-color)] font-bold">{formatFullDate(pubDate, currentLang)}</div>
         </div>
-        <div>
+        <div class="min-w-0">
             <div class="transition text-[var(--text-color-70)]">{t("license.license")}</div>
-            <a href={postLicense.url} target="_blank" class="transition-colors  text-[var(--text-color)] hover:text-[var(--link-color)] font-bold">{postLicense.name}</a>
+            <a href={postLicense.url} target="_blank" class="transition-colors text-[var(--text-color)] hover:text-[var(--link-color)] active:text-[var(--link-color)] font-bold break-all">{postLicense.name}</a>
         </div>
     </div>
     <Icon name="fa6-brands:creative-commons" class="transition text-[15rem] absolute pointer-events-none right-6 top-1/2 -translate-y-1/2 text-[var(--text-color)]/5"></Icon>

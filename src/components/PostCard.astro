@@ -5,10 +5,11 @@ import ImageModule from "./misc/ImageModule.astro";
 import type { CollectionEntry } from 'astro:content';
 import { render } from 'astro:content'
 
-import { getRelativeLocaleUrl } from '@utils/urlUtils';
-import { formatFullDate } from '@/utils/time'
+import { blogPostUrl, getRelativeLocaleUrl } from '@utils/site/urlUtils';
+import { formatFullDate } from '@/utils/content/time'
 
 import { siteConfig } from '@/config';
+import { CONTENT_COVER } from '@utils/image/coverImage';
 import { i18n } from "astro:config/client";
 import i18nit from '@i18n/translation'
 import { Icon } from "astro-icon/components";
@@ -22,7 +23,6 @@ interface Props {
     url: string;
     fallback: boolean;
     priority?: boolean;
-    /** AOS 入场延迟（毫秒，必须是 50 的整数倍——aos.css 只给这些档位写了 transition-delay） */
     delay?: number;
 }
 
@@ -31,31 +31,40 @@ const { entry, title, description, image, pubDate, url, fallback, priority = fal
 const currentLang = Astro.currentLocale || i18n!.defaultLocale;
 const t = i18nit(currentLang);
 
-const pageUrl = getRelativeLocaleUrl(currentLang, "/blog/" + url);
+// 统一带尾斜杠：canonical 是目录形式，少了斜杠线上会多一次 301
+const pageUrl = blogPostUrl(currentLang, url);
 
 const { remarkPluginFrontmatter } = await render(entry);
+
+// 私密文章：标题与摘要统一替换为占位文案，真实内容只存在于加密后的正文里。
+// 卡片带 data-private-source，解锁后由脚本按会话里记下的真实文案还原（见文件底部 script）。
+const isPrivate = !!entry.data.password;
+const displayTitle = isPrivate ? t("privatePost.lockedTitle") : title;
+const displayDescription = isPrivate ? t("privatePost.lockedDescription") : description;
+const privateSource = isPrivate ? (entry.filePath ?? entry.id) : undefined;
+// 字数 / 阅读时间也不能提前暴露篇幅：生产构建里解锁前显示 xx，解锁后由会话元数据回填
+const maskedStats = isPrivate && import.meta.env.PROD;
 
 // 首页文章卡片封面图模式："background" 将图片作为卡片背景，从右向左渐隐
 const isBgMode = siteConfig.theme.postCard.imageMode === "background";
 
-// ⚠️ 只有开启 AOS 时才输出 data-aos：global.css 里 [data-aos='pop-in'] 的初始态是
-// opacity: 0，而给元素加 .aos-animate 的是 AOS 脚本 —— 关掉开关时不输出这两个属性，
-// 否则卡片会永远停在不可见的状态。
-const aosAttrs = siteConfig.theme.AOS
-    ? { 'data-aos': 'pop-in', 'data-aos-delay': String(delay) }
+// ⚠️ 只有开启 AOS 时才输出 data-reveal：它的初始态是 opacity: 0，靠 @utils/client/reveal 加 .is-revealed 才显现
+const revealAttrs = siteConfig.theme.AOS
+    ? { 'data-reveal': 'pop', 'data-reveal-delay': String(delay) }
     : {};
 ---
 
-<div {...aosAttrs} class:list={["block min-w-0 w-full max-w-[var(--page-width)] mx-auto my-6  rounded-xl shadow border border-[var(--button-border-color)] overflow-hidden", isBgMode && "postcard-bg-mode", isBgMode && image && "has-image"]}>
+<div {...revealAttrs} data-private-card={isPrivate ? '' : undefined} data-private-source={privateSource} class:list={["momo-card momo-card--plain block min-w-0 w-full max-w-[var(--page-width)] mx-auto my-6", isBgMode && "postcard-bg-mode", isBgMode && image && "has-image"]}>
     {image && (
         <>
         {isBgMode ? (
             <div class="bg-image">
-                <ImageModule src={image} alt={title} class="w-full h-full" priority={priority} widths={[360, 540, 776, 1080]} sizes="(max-width: 862px) 90vw, 776px" quality={65} />
+                {/* ⚠️ width 必须与 widths 最大档一致，否则 Astro 会多生成一张全尺寸 src 兜底图；档位与文章页封面共用 */}
+                <ImageModule src={image} alt={displayTitle} class="w-full h-full" priority={priority} width={1080} widths={CONTENT_COVER.widths} sizes={CONTENT_COVER.sizes} quality={CONTENT_COVER.quality} formats={['avif', 'webp']} />
             </div>
         ) : (
             <a href={pageUrl} class="cover h-60 overflow-hidden hover-scale block">
-                <ImageModule src={image} alt={title} class="w-full h-full object-cover" priority={priority} widths={[360, 540, 776, 1080]} sizes="(max-width: 862px) 90vw, 776px" quality={65} />
+                <ImageModule src={image} alt={displayTitle} class="w-full h-full object-cover" priority={priority} width={1080} widths={CONTENT_COVER.widths} sizes={CONTENT_COVER.sizes} quality={CONTENT_COVER.quality} formats={['avif', 'webp']} />
             </a>
         )}
         </>
@@ -63,7 +72,12 @@ const aosAttrs = siteConfig.theme.AOS
     <div class="content p-6">
         <a href={pageUrl} class="title text-xl font-semibold text-[var(--text-color)] mb-3 hover:text-[var(--link-color)] active:text-[var(--link-color)] flex items-center group transition-colors duration-300 ease-in-out">
             <span class="flex items-center">
-                {entry.data.pinTop > 0 && <Icon name="fluent:pin-24-filled" class="mr-1" />} {title}
+                {isPrivate && (
+                    <span class="private-card-lock mr-1 inline-flex" data-private-badge>
+                        <Icon name="fa6-solid:lock" aria-label={t("privatePost.badge")} />
+                    </span>
+                )}
+                {entry.data.pinTop > 0 && <Icon name="fluent:pin-24-filled" class="mr-1" />} <span data-private-text="title">{displayTitle}</span>
             </span>
             <Icon 
                 name="fa6-solid:angle-right" 
@@ -76,7 +90,7 @@ const aosAttrs = siteConfig.theme.AOS
                 <span class="self-center px-1 mr-2 text-sm text-[var(--text-color-70)] font-mono uppercase bg-[var(--button-hover-color)] rounded border border-[var(--button-border-color)]">{i18n!.defaultLocale}</span>
                 )
             }
-            {description}
+            <span data-private-text="description">{displayDescription}</span>
         </p>
         <div class="flex items-center justify-start text-sm text-[var(--text-color-70)] mt-4 space-x-4">
             <p class="pubdate flex items-center whitespace-nowrap">
@@ -87,11 +101,11 @@ const aosAttrs = siteConfig.theme.AOS
         <div class="flex flex-wrap items-center justify-start text-sm text-[var(--text-color-70)] mt-2 gap-2">
             <p class="words flex items-center whitespace-nowrap mr-2">
                 <Icon name="fa6-solid:pen-nib" class="mr-1"></Icon> 
-                <span class="py-1 px-1">{remarkPluginFrontmatter.words || 0} {t("pagecard.words")}</span>
+                <span class="py-1 px-1"><span data-private-meta="words">{maskedStats ? 'xx' : (remarkPluginFrontmatter.words || 0)}</span> {t("pagecard.words")}</span>
             </p>
             <p class="reading-time flex items-center whitespace-nowrap mr-2">
                 <Icon name="fa6-solid:clock" class="mr-1"></Icon> 
-                <span class="py-1 px-1">{remarkPluginFrontmatter.minutes || 0} {t("pagecard.minutes")}</span>
+                <span class="py-1 px-1"><span data-private-meta="minutes">{maskedStats ? 'xx' : (remarkPluginFrontmatter.minutes || 0)}</span> {t("pagecard.minutes")}</span>
             </p>
             <p class="flex items-center whitespace-nowrap mr-2">
                 <Icon name="fa6-solid:hashtag" class="mr-1"></Icon> 
@@ -101,9 +115,27 @@ const aosAttrs = siteConfig.theme.AOS
     </div>
 </div>
 
+<script>
+    import { registerPageInit } from '@utils/client/pageInit';
+    import { restorePrivateItems, subscribePrivateUnlock } from '@utils/private/privatePostRestore';
+
+    /**
+     * 卡片是构建期静态 HTML：锁图标与占位文案都在服务端写死，
+     * 只有当前标签页解锁过时，才用会话里记下的真实标题 / 摘要还原。
+     */
+    function restoreCards() {
+        restorePrivateItems('[data-private-card]', (card, meta) => {
+            // 封面 alt 也是占位标题，一并换掉
+            const image = card.querySelector<HTMLImageElement>('img[alt]');
+            if (image && meta.title) image.alt = meta.title;
+        });
+    }
+
+    registerPageInit(restoreCards);
+    subscribePrivateUnlock(restoreCards);
+</script>
+
 <style is:global>
-/* 悬停放大：慢一点、幅度小一点，收尾用不过冲的曲线。
-   1.05/300ms 配默认 ease 会显得「急」，1.035/460ms 更像有惯性的镜头推近。 */
 @media (hover: hover) {
   .hover-scale {
     transition: transform 460ms var(--momo-ease-out);
@@ -112,23 +144,6 @@ const aosAttrs = siteConfig.theme.AOS
   .hover-scale:hover {
     transform: scale(1.035);
   }
-}
-
-.category-tag {
-  /* 原来写的是 transition: all —— 会把 text-shadow 之类也一起插值，而且 all 永不过时地危险 */
-  transition: color var(--momo-t-fast) var(--momo-ease-out),
-              background-color var(--momo-t-fast) var(--momo-ease-out),
-              text-shadow var(--momo-t-fast) var(--momo-ease-out);
-  background-color: transparent;
-  display: inline-block;
-  border-radius: 0.25rem;
-  padding: 0.25rem 0.25rem; 
-}
-
-.category-tag:hover {
-  color: var(--link-color);
-  background-color: var(--button-hover-color);
-  text-shadow: 0.5px 0 0 currentColor, -0.5px 0 0 currentColor;
 }
 
 /* ===== 背景图模式：图片作为卡片背景，从右向左非线性渐隐 ===== */
@@ -149,7 +164,7 @@ const aosAttrs = siteConfig.theme.AOS
   width: 100%;
   height: 100%;
   opacity: 0.7; /* 图片整体保持一定透明度，避免与文字抢视觉 */
-  transition: transform 0.4s ease;
+  transition: transform var(--momo-t-slow) var(--momo-ease-out);
   /* 桌面端：从右向左渐隐，约一半位置图片完全消失，多段渐变近似平滑（非线性）曲线 */
   -webkit-mask-image: linear-gradient(to left, #000 0%, #000 35%, rgba(0,0,0,0.85) 44%, rgba(0,0,0,0.5) 50%, rgba(0,0,0,0.15) 55%, transparent 60%, transparent 100%);
           mask-image: linear-gradient(to left, #000 0%, #000 35%, rgba(0,0,0,0.85) 44%, rgba(0,0,0,0.5) 50%, rgba(0,0,0,0.15) 55%, transparent 60%, transparent 100%);
@@ -171,7 +186,6 @@ const aosAttrs = siteConfig.theme.AOS
             mask-image: linear-gradient(to bottom, #000 0%, #000 30%, rgba(0,0,0,0.85) 40%, rgba(0,0,0,0.5) 48%, rgba(0,0,0,0.15) 55%, transparent 60%, transparent 100%);
   }
 
-  /* 顶部留白区域展示图片，文字从下方开始，卡片更高 */
   .postcard-bg-mode.has-image > .content {
     padding-top: 6rem;
   }

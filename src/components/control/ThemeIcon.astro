@@ -2,6 +2,7 @@
 import { Icon } from "astro-icon/components";
 import { i18n } from "astro:config/client";
 import i18nit from '@i18n/translation'
+import { siteConfig } from '@/config';
 
 const currentLang = Astro.currentLocale || i18n!.defaultLocale;
 const t = i18nit(currentLang);
@@ -12,14 +13,28 @@ const translations = {
   system: t("themeInfo.system")
 };
 
+// 顶栏在 swup 容器外、换页不重建：各语言的 aria-label / title 一并渲染进 data 属性，
+// 由 Header 的 syncPersistedHeader 换掉。
+const localeCodes: string[] = (i18n?.locales ?? [currentLang]).map((l) =>
+  typeof l === 'string' ? l : l.path,
+);
+const ariaLabels = Object.fromEntries(
+  localeCodes.map((code) => [code, i18nit(code)("button.switchDarkMode")]),
+);
+
 const className = Astro.props.class;
+const revealEnabled = siteConfig.theme.themeReveal?.enable === true;
 ---
 
 <button 
   id="themeToggle" title={t("button.switchDarkMode")} class={className}
+  aria-label={t("button.switchDarkMode")}
+  data-i18n-aria={JSON.stringify(ariaLabels)}
+  data-i18n-title
   data-t-light={translations.light}
   data-t-dark={translations.dark}
   data-t-system={translations.system}
+  data-theme-reveal={revealEnabled ? 'on' : undefined}
 >
     <Icon name="material-symbols:dark-mode-outline-rounded" class="moon w-5 h-5"/>
     <Icon name="material-symbols:wb-sunny-outline-rounded" class="sun w-5 h-5"/>
@@ -28,7 +43,8 @@ const className = Astro.props.class;
 
 
 <script>
-import { registerPageInit } from '@utils/pageInit';
+import { registerPageInit } from '@utils/client/pageInit';
+import { runThemeReveal } from '@utils/client/themeReveal';
 
 if (typeof window !== 'undefined') {
   
@@ -74,7 +90,7 @@ if (typeof window !== 'undefined') {
       window.__momoTheme.toastTimer = setTimeout(() => toast.classList.remove('show'), 3000);
     }
 
-    const setTheme = (themeSet, isFirstLoad = false) => { 
+    const setTheme = (themeSet) => {
       if (themeSet === 'dark') {
         htmlRoot.setAttribute('data-theme', 'dark');
         htmlRoot.classList.remove('system-theme');
@@ -90,14 +106,8 @@ if (typeof window !== 'undefined') {
         }
       }
       window.localStorage.setItem('theme', themeSet);
-
-      // --- 新增：如果不是页面初次加载，则显示弹窗 ---
-      if (!isFirstLoad) {
-        showThemeToast(themeSet);
-      }
     };
 
-    // 系统主题变化监听器
     const handleSystemThemeChange = (e) => {
       if (htmlRoot.classList.contains('system-theme')) {
         if (e.matches) {
@@ -108,8 +118,7 @@ if (typeof window !== 'undefined') {
       }
     };
 
-    // 顶栏在 swup 容器外不会重建，本函数会被反复调用：
-    // 必须保留上一次的函数引用才能真正解绑（旧实现 remove 的是新建函数，从未生效）
+    // 顶栏不重建、本函数会反复调用：必须用上一次保存的函数引用解绑，否则 removeEventListener 不生效
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
     if (window.__momoTheme.mediaQuery && window.__momoTheme.onSystemThemeChange) {
       window.__momoTheme.mediaQuery.removeEventListener('change', window.__momoTheme.onSystemThemeChange);
@@ -118,22 +127,44 @@ if (typeof window !== 'undefined') {
     window.__momoTheme.mediaQuery = mediaQuery;
     window.__momoTheme.onSystemThemeChange = handleSystemThemeChange;
 
-    const handleToggleClick = () => {
+    const handleToggleClick = (event: MouseEvent) => {
       const currentTheme = localStorage.getItem('theme') || 'system';
       let nextTheme;
       if (currentTheme === 'light') nextTheme = 'dark';
       else if (currentTheme === 'dark') nextTheme = 'system';
       else nextTheme = 'light';
-      setTheme(nextTheme, false);
+
+      const apply = () => setTheme(nextTheme);
+      const revealEnabled = themeToggle.dataset.themeReveal === 'on';
+
+      // 只看「可见的深浅色」有没有变：light → dark → system(light) 这种不该白跑一次快照
+      const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const willBeDark = nextTheme === 'dark' || (nextTheme === 'system' && systemDark);
+      const isDark = htmlRoot.getAttribute('data-theme') === 'dark';
+
+      if (!revealEnabled || willBeDark === isDark) {
+        apply();
+        showThemeToast(nextTheme);
+        return;
+      }
+
+      // 键盘（Enter / 空格）触发时没有坐标，回退到按钮中心
+      const rect = themeToggle.getBoundingClientRect();
+      const origin =
+        event && (event.clientX || event.clientY)
+          ? { x: event.clientX, y: event.clientY }
+          : { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+
+      runThemeReveal(apply, origin).then(() => showThemeToast(nextTheme));
     };
 
     // 用 onclick 赋值（而不是 addEventListener），天然幂等
     themeToggle.onclick = handleToggleClick;
 
-    setTheme(getTheme(), true);
+    setTheme(getTheme());
   }
 
-  // 首屏 + 每次换页（swup 下首屏不会有 astro:page-load，见 @utils/pageInit）
+  // 首屏 + 每次换页（swup 下首屏不会有 astro:page-load，见 @utils/client/pageInit）
   registerPageInit(initThemeToggle);
 }
 </script>
@@ -176,55 +207,52 @@ if (typeof window !== 'undefined') {
     /* 毛玻璃弹窗基础样式 */
   :global(#theme-toast) {
     position: fixed;
-    bottom: 10%;               /* 距离视野底部 32px */
+    bottom: 10%;
     left: 50%;
     transform: translateX(-50%) translateY(20px);
     
-    /* 核心毛玻璃设置 */
-    background-color: rgba(255, 255, 255, 0.7); /* 半透明白色 */
-    -webkit-backdrop-filter: blur(10px);      /* 兼容 Safari */
+    background-color: var(--momo-glass-bg-strong);
+    -webkit-backdrop-filter: blur(var(--momo-glass-blur));
     
-    color: #1a1a1a;
+    color: var(--text-color);
     padding: 10px 20px;
     border-radius: 12px;
-    border: 1px solid var(--button-border-color); /* 细微边框增加质感 */
+    border: 1px solid var(--momo-glass-border-color);
     font-size: 0.9rem;
     font-weight: 500;
     z-index: 10000;
     
-    /* 动画：只过渡真正会变化的属性，避免 transition: all 命中布局属性 */
+    /* 只过渡真正会变化的属性 */
     opacity: 0;
     visibility: hidden;
-    transition: opacity 0.4s cubic-bezier(0.16, 1, 0.3, 1),
-                transform 0.4s cubic-bezier(0.16, 1, 0.3, 1),
-                visibility 0.4s;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
+    transition: opacity var(--momo-t-slow) var(--momo-ease-out),
+                transform var(--momo-t-slow) var(--momo-ease-out),
+                visibility var(--momo-t-slow);
+    box-shadow: var(--momo-shadow-lg);
     white-space: nowrap;
     pointer-events: none;
   }
 
-  /* 支持标准 backdrop-filter 的浏览器（Chrome 76+ / Firefox 103+ / Safari 18+）。
-     必须与 -webkit- 前缀版分开写：构建时的 CSS 压缩器会把这两个属性当作同一属性合并，
-     只保留后写的那条；单独放进 @supports 里，构建后标准属性才不会被删掉。 */
+  /* ⚠️ 标准 backdrop-filter 必须与 -webkit- 前缀版分开写并放进 @supports：
+     构建压缩器会把两者当同一属性合并、只保留后写的，标准版会被删掉 */
   @supports (backdrop-filter: blur(1px)) {
     :global(#theme-toast) {
-      backdrop-filter: blur(10px); /* 模糊程度 */
+      backdrop-filter: blur(var(--momo-glass-blur));
     }
   }
 
-  /* 显示状态 */
+  @media (prefers-reduced-transparency: reduce) {
+    :global(#theme-toast) {
+      background-color: var(--surface-color);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+
   :global(#theme-toast.show) {
     opacity: 1;
     visibility: visible;
     transform: translateX(-50%) translateY(0);
-  }
-
-  /* 暗色模式下的毛玻璃（深色半透明） */
-  :global(html[data-theme="dark"] #theme-toast) {
-    background-color: rgba(30, 30, 30, 0.7);
-    border: 1px solid var(--button-border-color);
-    color: #eeeeee;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
   }
     
 </style>

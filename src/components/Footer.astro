@@ -17,15 +17,14 @@ if (profileConfig.indexPage) {
 }
 ---
 
-<!-- footer -->
 <footer class="flex flex-col md:flex-row md:justify-between items-start md:items-center py-10 text-[var(--text-color-70)] max-w-[var(--header-width)] mx-auto w-full">
     <div class="mb-1 md:mb-0">
-        © {profileConfig.startYear} - {new Date().getFullYear()} <a class="link-line" target="_self" href={introPage}>{profileConfig.name}</a>. 
+        © {profileConfig.startYear} - {new Date().getFullYear()} <a class="footer-link" target="_self" href={introPage}>{profileConfig.name}</a>. 
     </div>
     {isZh && (
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1 md:mb-0 text-xs">
-        <a href="https://beian.miit.gov.cn/" target="_blank" class="link-line">辽ICP备2024034629号-2</a>
-        <a href="http://www.beian.gov.cn/portal/registerSystemInfo?recordcode=21100202000254" target="_blank" class="link-line flex items-center gap-1">
+        <a href="https://beian.miit.gov.cn/" target="_blank" class="footer-link">辽ICP备2024034629号-2</a>
+        <a href="http://www.beian.gov.cn/portal/registerSystemInfo?recordcode=21100202000254" target="_blank" class="footer-link flex items-center gap-1">
             <Image src={policeBadge} alt="公安徽章" width={32} height={32} class="w-4 h-4 inline-block" />
             <span>辽公网安备21100202000254号</span>
         </a>
@@ -38,7 +37,8 @@ if (profileConfig.indexPage) {
         <a target="_blank" href="https://tailwindcss.com/" title="tailwindcss" class="tooltip-wrapper"><Icon name="simple-icons:tailwindcss" class="inline-block"/></a> 
         <a target="_blank" href="https://github.com/Motues/Momo" title="Momo" class="tooltip-wrapper"><Icon name="simple-icons:github" class="inline-block"/></a> 
         | 
-        <a href="/rss.xml" target="_self" title="RSS" class="tooltip-wrapper"><Icon name="simple-icons:rss" class="inline-block" /></a> | <a href="/lite/?force=lite" target="_self" class="link-line" title="极简兼容模式（专为老旧浏览器与墨水屏优化）">Lite</a>
+        <a href="/design/" target="_self" id="footer-design-link" title="设计规范" aria-label="设计规范" class="tooltip-wrapper"><Icon name="fluent:color-24-filled" class="inline-block" viewBox="2 2 20 20" /></a>
+        <a href="/rss.xml" target="_self" title="RSS" class="tooltip-wrapper"><Icon name="simple-icons:rss" class="inline-block" /></a> | <a href="/lite/?force=lite" target="_self" class="footer-link" title="极简兼容模式（专为老旧浏览器与墨水屏优化）">Lite</a>
         </p>
     </div>
 </footer>
@@ -46,17 +46,17 @@ if (profileConfig.indexPage) {
 
 <style>
     footer {
-        font-family:  "EB Garamond", cursive !important; 
+        font-family: var(--momo-font-display) !important;
     }
    .right a {
         color: inherit;
-        /* transition: color 0.3s ease; */
         text-decoration: none;
         position: relative;
         display: inline-block;
     }
     
-    .right a:hover {
+    .right a:hover,
+    .right a:active {
         color: var(--link-color);
     }
     
@@ -73,22 +73,22 @@ if (profileConfig.indexPage) {
         transform: translateX(-50%);
         padding: 4px 8px;
         background-color: var(--text-color);
-        color:var(--bg-color);
-        font-size: 12px; 
-        font-weight: bold;
-        border-radius: 6px;
+        color: var(--bg-color);
+        font-size: var(--momo-font-size-xs);
+        font-weight: var(--momo-font-weight-bold);
+        border-radius: var(--momo-radius-sm);
         white-space: nowrap;
-        z-index: 1000;
+        z-index: var(--momo-z-fab);
         opacity: 0;
-        animation: fadeInTooltip 0.3s forwards;
-        margin-bottom: 5px;
+        animation: fadeInTooltip var(--momo-t-base) forwards;
+        margin-bottom: var(--momo-space-1);
         text-align: center;
     }
 
     /* 隐藏浏览器默认的title提示 */
     .tooltip-wrapper {
         text-decoration: none !important;
-        margin: 0 2px;
+        margin: 0 var(--momo-space-1);
     }
 
     .tooltip-wrapper:hover {
@@ -102,3 +102,20 @@ if (profileConfig.indexPage) {
         }
     }
 </style>
+
+<script>
+  import { registerPageInit } from '@utils/client/pageInit';
+  import { currentLangFromUrl } from '@utils/site/locale';
+
+  // 页脚在 swup 容器外、换页不重建，语言切换后链接与文案要自己跟上
+  // ⚠️ 语言以地址为准（见 utils/site/locale），不要依赖 <html lang>；规范页文案写死，名称为「设计规范」/「Design System」
+  registerPageInit(() => {
+    const link = document.getElementById('footer-design-link');
+    if (!link) return;
+    const isEnglish = currentLangFromUrl() === 'en';
+    const label = isEnglish ? 'Design System' : '设计规范';
+    link.setAttribute('href', isEnglish ? '/en/design/' : '/design/');
+    link.setAttribute('title', label);
+    link.setAttribute('aria-label', label);
+  });
+</script>

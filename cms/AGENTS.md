@@ -1,131 +1,108 @@
 # Momo CMS
 
-一个极简的本地 CMS 管理后台，用于直接管理 Momo 博客的文章内容（`src/content/blog/**/*.md`）。
+A minimal local admin for the Momo blog: manages post content (`src/content/blog/**/*.md`) and site config (`src/config.ts`). It is a local tool, so content is treated as trusted data.
 
-## 快速开始
+> **Keep this file short.** Same rule as the repo-level `AGENTS.md`: ≤ ~100 lines, one line per topic, no pitfalls / incident notes / implementation minutiae. Those belong in code comments.
+
+## Getting started
 
 ```bash
-# 1. 安装依赖（cms 是 pnpm workspace 成员，根目录安装即可）
-pnpm install
-
-# 2. 启动 CMS（根目录执行）
-pnpm cms
+pnpm install   # cms is a pnpm workspace member — install from the repo root
+pnpm cms       # start the CMS (from the repo root)
 ```
 
-启动后访问 **http://localhost:5188**（单端口，前端与 API 由 Hono + Vite 一体提供，支持 HMR）。
+Open **http://localhost:5188** (single port: Hono serves the API, Vite the SPA, with HMR; the default browser opens automatically — `BROWSER=none pnpm cms` to skip). Saving writes straight into the blog content folder, so the blog dev server hot-reloads.
 
-> 保存文章即直接写入博客内容目录，博客 dev server（`pnpm dev`）会实时热更新。
+`pnpm cms` also detects and starts the blog dev server (root `script/cms.mjs`): if 4321 is not running it spawns `pnpm dev`, and quitting the CMS only stops the server it started (`--no-blog` / `CMS_NO_BLOG=1` to skip). **The terminal only shows errors**: normal output of both dev servers goes to `.momo/cms-dev.log` / `.momo/blog-dev.log`, while Vite / Astro warnings and errors are printed with a `[CMS]` / `[博客]` prefix, each server announcing readiness in one line; pass `--blog-logs` (`CMS_BLOG_LOGS=1`) for the full blog output.
 
-## 功能
+## Features
 
-- **概览页**（`#/`）：文章总数 / 已发布 / 草稿 / 置顶 / 分类数 / 正文总字数统计，分类分布条形图，语言版本覆盖（中英双语），最近文章列表
-- **网站配置页**（`#/config`）：`src/config.ts` 的可视化编辑器（站点信息、阅读与目录、评论、主题、个人信息、许可协议、国际化、各语言 Cover 文案、友链列表；支持增删与上下移动友链），可展开查看文件源码；右侧**悬浮目录栏**（贴住表单右边缘，只列分区，点击平滑滚动到位、滚动时自动高亮当前分区，可收起，窄窗口默认收起）；「主题与动效」按语义分组、组间用浅色横线分隔；保存时**只改写真正改动过的字段**，文件里的注释与排版保持不变
-- **文章列表**（`#/list`）：搜索、分类筛选、草稿/已发布筛选、语言徽章；支持**卡片 / 表格**两种视图模式（localStorage 记忆选择）与**多种排序**（默认置顶+日期 / 发布日期升降序 / 标题 / 路径 / 分类，中文按拼音排序）；表格**列宽按内容自动分配**（宽裕时按内容比例铺满整行，狭窄时压缩标题/路径并保底最小宽度，窗口变化自动重算），表格右侧**行内操作**（置顶/取消置顶、草稿/发布切换、删除）
-- **Markdown 编辑器**：frontmatter 表单 + 正文源码，左侧编辑右侧**实时预览**（防抖 500ms）；编辑区上方**快速插入工具栏**（加粗/斜体/行内代码/链接/图片/引用、代码块/Typst、行内/块公式、提示块（note/tip/important/caution/warning）、GitHub/音乐卡片、注音/折叠/彩虹/下划线），支持选中文本包裹与光标定位
-- **自动保存**：编辑页每 60 秒自动写盘一次（`EditorPage.ts` 的 `AUTOSAVE_INTERVAL`），只在「有改动且没有保存在进行」时保存；提示做在顶栏（`已自动保存 HH:MM`），不弹 toast，也**不重建界面**（`navigate` 会重建编辑器、丢掉光标与撤销栈），只有 slugId 改名真的移动了文件夹时才静默对齐地址栏
-- **完整自定义语法预览**：与博客渲染管线一致（见下方语法表）
-- **多语言版本**：同路径 `zh-cn.md` / `en.md` 标签页切换，可新建缺失的语言版本
-- **在文件夹中打开**：文章编辑页右上角按钮，用系统默认的文件管理器打开当前文章所在文件夹（Windows `explorer.exe` / macOS `open` / Linux `xdg-open`）
-- **slugId**：文章/评论标识元数据（如 `momo/xxx`），与文件夹位置解耦，保存时**不会**改变文件夹；仅当 slugId 与当前文件夹路径一致（CMS 新建的文章）且被修改时才整体移动文件夹
-- **封面图上传**：图片直接保存到文章文件夹，自动填写 `image: ./xxx.png`
-- **删除保护**：删除前二次确认，未保存内容离开页面时提醒
-- **深色模式**：跟随系统
+- **Overview** (`#/`): post / published / draft / pinned / category counts and total words, category bar chart, language coverage, recent posts.
+- **New post dialog**: title (required) / path (blank generates `yyyy/yyyy-mm-dd`) / language / category in one step, then straight into the editor; the category field is a combo select that both picks existing values and accepts new ones.
+- **Site config** (`#/config`): visual editor for `src/config.ts` (site info, reading & TOC, external links, comments, analytics, theme, profile, license, i18n, Cover copy, friend links), with a source view. One row per setting (label + one-line hint, control on the right); rows are separated by hairlines, except inside a sub-group (a `group` heading such as 图片拼图), where they are only spaced apart. Long hints keep their full text in the `title` tooltip. A floating section index on the right scrolls and highlights along (collapsible; becomes a compact pill under 1280px). Saving rewrites only changed fields and keeps comments and formatting; **a removed friend link is commented out** in place, uncomment to restore.
+- **Post list** (`#/list`): search, category / draft filters, language badges, card and table views (remembered in localStorage), multiple sort orders (pinned + date by default, pinyin for Chinese), auto-sized table columns, and inline pin / publish / delete actions. Search / category / draft / sort are kept in sessionStorage, so returning from the editor or another page restores the filters.
+- **Memos** (`#/memos`): list / create / edit / delete local memos (`src/content/memos/*.md`, one file per memo, same-day memos get a `-2` / `-3` suffix), with a date picker, a Markdown textarea, live preview and image upload into `src/content/memos/images/`. The page and the nav item only appear when `siteConfig.memos.enable` is on and `provider` is `local`; a `memos-api` source is fetched by the blog at runtime and is not editable here.
+- **Bulk actions** (list page): off by default; once enabled you can select all filtered posts, change category, pin, publish / draft, delete (with confirmation) or export Markdown (ZIP, every language version); failures are listed and stay selected.
+- **Media library** (`#/media`): browses images under `src/content/blog/**` and `public/**`, plus videos under `public/**` (default `public/videos/`, referenced as `/videos/xxx.mp4`), grouped by post folder or directory, with "blog order / id order" sorting. Upload is a drop-in dialog: pick a target post (files land in `<post folder>/images/`, referenced as `./images/xxx.png`) or a public directory, drag files in, and get copyable Markdown per item — with a 40–100 quality slider (default 82) that estimates compressed image sizes live; images whose long edge exceeds 2400px are compressed and deduped by sha256, while videos (mp4 / m4v / webm / mov / ogv, max 512MB) are stored as-is and only upload to public (adding a video auto-selects `public/videos`). Video cards use a muted first-frame thumb, open in a `<video controls>` lightbox, and offer copy HTML5 snippet / replace / move / rename / delete / reference lookup; unused-file scans include public videos. **Image bed**: the upload dialog's third target uploads images to a third-party / self-hosted host (S3-compatible R2 / MinIO / OSS, Lsky Pro, or a PicGo-style custom endpoint) and returns the external URL; settings live in `.momo/imagebed.json` (gitignored, `IMAGEBED_*` env vars win), never in `src/config.ts`.
+- **Editor**: source on the left, **live preview** on the right (500ms debounce, incremental), the page fixed to 100vh with each pane scrolling on its own. A single-row icon toolbar (bold / italic / underline / link / image / media / video / quote / code / math / alert) with a "more" menu for Typst / GitHub / music / ruby / collapsible / rainbow; link and alert are split buttons, and both wrap a selection or insert at the caret. The video button lists public videos and inserts `<video muted loop playsinline controls>` with a typed `<source>` and fallback text; the preview pipeline passes it through as HTML5.
+- **Post info dialog**: frontmatter lives in a header dialog (title / date / category / slugId / cover / description / private + password / draft / pinned), with a cover thumbnail that opens the media picker. Category is a combo select; the password input stays disabled until 私密文章 is on (turning it off clears the field, and saving with it on but empty is refused). 「保存」 writes the current metadata and article body to disk once and closes the dialog on success.
+- **Drag to reorder images** in the preview: consecutive images (a collage group) can be dragged into a new order, and the source `![]()` blocks are rewritten and re-rendered — one Ctrl+Z undoes the whole move.
+- **Autosave**: the editor writes to disk every 60 seconds when there are changes and no save is in flight; it shows as a header hint, with no toast and no re-render.
+- Also: language tabs, open the post folder in the file manager, folder moves when a slugId changes, delete confirmation and unsaved-changes warning, and a light / dark / follow-system theme button (cycles 跟随系统 → 浅色 → 深色 on each click with no menu, remembered in localStorage; the editor preview follows it). CMS scrollbars use a thin rounded thumb that follows the light / dark theme; the live preview shares `src/scrollbar.css` (inlined by the preview server).
 
-## 技术架构
+## Architecture
 
 ```
 cms/
-├── package.json          # 独立 workspace 包（依赖：hono、@hono/vite-dev-server、unified 插件链…）
-├── vite.config.ts        # devServer 插件：Hono 应用作为 SSR 入口，单端口一体运行
-├── index.html            # SPA 外壳
-├── server/               # Hono 服务端（Node ESM，由 Vite SSR 加载）
-│   ├── index.mjs         # 应用入口：/api/* 路由 + SPA 回退 + 静态资源
-│   ├── store.mjs         # 博客文章文件统一读写层（CRUD / slugId 元数据 / 分类统计 / 解析缓存）
-│   ├── articles.mjs      # GET/POST/PUT/DELETE /api/articles/*
-│   ├── config-file.mjs   # src/config.ts 的解析与「只改写改动字段」的写回（保留注释）
-│   ├── config.mjs        # GET/PUT /api/config：站点配置可视化编辑
-│   ├── reveal.mjs        # POST /api/reveal：用系统文件管理器打开文章文件夹
-│   ├── preview.mjs       # POST /api/preview：复用博客全部 remark/rehype 插件
-│   ├── upload.mjs        # POST /api/upload：封面图上传（multipart）
-│   ├── meta.mjs          # GET /api/meta：分类统计
-│   ├── stats.mjs         # GET /api/stats：概览页统计（字数 / 语言覆盖 / 最近文章）
-│   ├── blog-content.mjs  # GET /blog-content/*：文章文件夹静态资源（预览图片）
-│   └── prose.css         # 预览正文样式（与博客 markdown.css 一致的精简版）
-└── src/                  # 前端（纯 TypeScript SPA，hash 路由，无框架）
-    ├── main.ts / router.ts / api.ts / types.ts / styles.css
-    ├── dom.ts / ui.ts（toast）/ select.ts（自研下拉组件）
-    └── pages/ OverviewPage.ts（概览）、ListPage.ts（列表：卡片/表格）、EditorPage.ts、
-              ConfigPage.ts（网站配置）、config-toc.ts（配置页悬浮目录栏）、header.ts（顶栏导航）、
-              new-article.ts（新建文章弹窗）
+├── vite.config.ts        # devServer plugin: the Hono app as SSR entry, one port
+├── index.html            # SPA shell
+├── server/               # Hono server (Node ESM, loaded through Vite SSR)
+│   ├── index.mjs         # /api/* routes + SPA fallback + static assets
+│   ├── store.mjs         # single read/write layer for posts (CRUD / slugId / parse cache)
+│   ├── articles.mjs / config.mjs / config-file.mjs
+│   ├── preview.mjs / preview-sync.js / preview-drag.js / preview-images.mjs / preview-mermaid.js
+│   ├── media.mjs / serve-file.mjs / imagebed.mjs / batch.mjs / upload.mjs / meta.mjs / stats.mjs / memos.mjs
+│   └── fonts.mjs / blog-content.mjs / prose.css
+└── src/                  # front end (plain TypeScript SPA, hash router, no framework)
+    ├── main.ts / router.ts / api.ts / types.ts / styles.css / memo-status.ts
+    ├── select.ts (dropdowns) / ui.ts (toasts) / media-shared.ts / image-order.ts
+    ├── theme.ts (light / dark + header switch) / popover.ts (anchored menus) / switch.ts (toggles)
+    └── pages/ Overview · List · Media · Memos · Editor · Config · config-toc · header · new-article
 ```
 
-- **API 端口**：5188（唯一端口，Vite dev server 内嵌 Hono）
-- **预览管线**：直接复用 `../src/plugins/*.ts`（remark-typst、remark-directive-rehype、remark-combined、admonition、github/music/quote 卡片、figure 插件）+ KaTeX，与博客 astro.config.mjs 的插件顺序一致，跳过仅构建期需要的 reading-time 与 LQIP 插件。`server/` 在 `cms/vite.config.ts` 里整体外部化，由 **Node 原生加载**，因此插件是 `.ts` 就要靠 Node 的类型擦除（**Node ≥ 22.18**）与 import 里的显式 `.ts` 扩展名。
-- **代码块**：使用官方 **Expressive Code**（`rehype-expressive-code`）渲染，配置与博客共用根目录 `ec.config.mjs`（折叠 / 行号插件、`defaultProps` 与中文文案），通过 `customCreateRenderer` 复用同一个渲染器（shiki 主题只加载一次）；主题与开关取自 `src/config.ts` 的 `siteConfig.expressiveCode`（用 `config-file.mjs` 的 `readConfig()` 解析，按文件 mtime 缓存，改完配置无需重启 CMS），`enable: false` 时预览退化为纯文本代码块（与博客关闭语法高亮一致）；`/api/preview` 的 `lang` 字段用于让代码块内的界面文案跟随文章语言。样式与复制 / 折叠脚本由 EC 随代码块内联注入，无需在 `prose.css` 中重复实现。
+- **Preview pipeline** reuses `../src/plugins/*.ts` with the blog's plugin order (skipping the build-only reading-time and LQIP plugins) plus KaTeX. `server/` is externalized in `vite.config.ts` and **loaded natively by Node**, which needs type stripping (Node >= 24), explicit `.ts` import extensions and no `enum`.
+- **Preview styles come from the blog**: `server/preview.mjs` inlines `src/styles/variables.css`, `markdown.css` and `mermaid-viewer.css` verbatim (cached by content fingerprint, so blog CSS edits need no restart), plus the shared `src/scrollbar.css`; the parent page injects `<html data-theme>` into `srcdoc` and sends `cms-theme` messages so the preview follows the CMS theme (falling back to `prefers-color-scheme` only when no theme is pre-set). `prose.css` holds only the preview document's own layout and drag styles — never copies of prose rules. Fonts come from the root `node_modules` via `server/fonts.mjs`.
+- **Code blocks** use `rehype-expressive-code` with the shared root `ec.config.mjs`; the toggle and theme come from `siteConfig.expressiveCode` (parsed by `readConfig()` from `config-file.mjs`, cached by mtime), degrading to plain text when disabled.
+- Editing `server/` requires restarting `pnpm cms` (server modules are not hot-reloaded).
 
-## API 一览
+## API
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/api/articles?q=&category=&draft=` | 文章列表（分组、筛选、搜索） |
-| GET | `/api/articles/:path` | 读取文章全部语言版本 |
-| POST | `/api/articles` | 新建文章 `{ path, lang }` |
-| PUT | `/api/articles/:path/:lang` | 保存 `{ data, body }`；仅当 slugId 与路径一致且被修改时移动文件夹 |
-| DELETE | `/api/articles/:path` | 删除整篇文章（文件夹） |
-| POST | `/api/preview` | 实时预览 `{ data, body, base, lang }` → 完整 HTML 文档 |
-| POST | `/api/upload` | 上传封面图（multipart: file + path） |
-| POST | `/api/reveal` | 用系统默认的文件管理器打开文章文件夹 `{ path }` |
-| GET | `/api/meta` | 分类统计 |
-| GET | `/api/stats` | 概览统计（总数/发布/草稿/置顶/分类/字数/语言/最近文章） |
-| GET | `/api/config` | 读取 `src/config.ts`：`{ path, source, values }` |
-| PUT | `/api/config` | 保存配置 `{ values }` -> `{ path, source, values, changed }`；只写回改动过的字段 |
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET / POST | `/api/articles` | List with `?q=&category=&draft=` / create `{ path, lang?, title?, category? }` |
+| GET / PUT / DELETE | `/api/articles/:path`, `/:path/:lang` | Read every language / save `{ data, body }` / delete the post; the folder only moves when the slugId matches the path and was edited |
+| POST | `/api/preview` | `{ data, body, base, lang, scope? }` → `{ doc, html, style, imageGroups }`: `doc` for first render / rebuild, `html` for incremental patches, `style` as the shell fingerprint, `imageGroups` for drag-to-reorder rewrites; `scope: 'memos'` resolves memo images through `/memo-content/` |
+| POST | `/api/upload`, `/api/reveal` | Cover upload (multipart) / open the post folder in the system file manager |
+| GET | `/api/meta`, `/api/stats` | Category stats / overview stats (words, languages, recent posts) |
+| GET / PUT | `/api/config` | Read `{ path, source, values }` / save `{ values, removedFriendLinks? }`, rewriting changed fields only; `removedFriendLinks` holds the original array indexes of removed links |
+| GET | `/api/media?scope=&q=&order=`, `/api/media/file` | Grouped media list (public includes videos, `dirs` always offers `videos`) / serve media with HTTP Range support (`/api/media/file` and `/blog-content`) |
+| POST | `/api/media/upload`, `/estimate`, `/replace`, `/move` | Upload (images compress + dedupe; videos go to public as-is) / estimate image size / replace in place / move between blog and public (videos public-only) |
+| DELETE / PATCH | `/api/media?scope=&path=` | Delete / rename (videos keep their extension; neither rewrites post references) |
+| GET | `/api/media/refs`, `/api/media/unused` | Which Markdown references an image or video / files nothing references |
+| GET / PUT | `/api/media/host` | Image-bed settings (secrets only as `hasSecret` / `hasToken`) / save them to `.momo/imagebed.json` |
+| POST | `/api/media/host/upload` | Compress with the shared quality slider, then upload to the image bed → `{ provider, url }` |
+| POST | `/api/batch/update` | Bulk frontmatter `{ paths, action, value? }` (category / pin / unpin / draft / publish) |
+| GET | `/api/batch/export?paths=` | Export the selected posts as `momo-export-YYYYMMDD-HHmm.zip` |
+| GET | `/api/memos/status`, `/api/memos` | Memo gate `{ enabled, provider, editable }` / local memo list (body included; empty when not editable) |
+| POST / PUT | `/api/memos` | Create `{ date, content }` / save `{ file, date, content }`; a date change renames date-based files |
+| POST | `/api/memos/delete`, `/api/memos/upload` | Delete `{ file }` / memo image upload (`src/content/memos/images/`). **File names stay out of the URL** — Vite's dev server intercepts `.md` paths |
 
-## 站点配置写回（`server/config-file.mjs`）
+## Config write-back (`server/config-file.mjs`)
 
-`src/config.ts` 是用户需要手工维护的文件（`pnpm momo update` 会提示手工合并），因此 CMS **不整文件重写**：
+`src/config.ts` is maintained by the user (`pnpm momo update` asks them to merge it by hand), so the CMS **never rewrites the whole file**:
 
-1. 内置一套极小的扫描器，直接解析源码里的对象字面量（零依赖，`cms/server` 由 Node 原生加载）；
-2. 保存时把提交的配置与当前值做 diff，先逐字段、逐数组元素比较，再只替换/插入真正变化的片段——注释、引号风格（单/双引号）、缩进与字段顺序全部保留；
-3. 数组只在末尾追加元素、或删除元素（不会整体重写），因此友链里的注释不会被冲掉；
-4. 写回前重新解析一遍做校验，任何一个改动字段对不上就整体放弃并报错，绝不写坏文件。
+1. A small zero-dependency scanner parses the object literals in the source.
+2. Saving diffs the submitted values against the current ones field by field and array element by element, replacing or inserting only the fragments that really changed — comments, quote style, indentation and key order survive.
+3. Arrays are only appended to or have elements removed, never rewritten wholesale; **removing a friend link is the exception** — every line of that entry is prefixed with `// ` (`commentOutArrayItems()`, fed with the original array indexes by the client) and the remaining values go through the normal diff.
+4. The result is re-parsed for validation before writing; any mismatch aborts the whole write instead of corrupting the file.
+5. Adding or removing config fields only needs a matching change in `buildSections()` in `cms/src/pages/ConfigPage.ts`; the server stays untouched.
 
-改动字段增删时，只需同步 `cms/src/pages/ConfigPage.ts` 的 `buildSections()`（表单分区描述），服务端无需改动。
+## Editor & preview
 
-## 自定义语法速查（预览与博客一致）
+- **Incremental updates** (`server/preview-sync.js` + `paintPreview()` in `EditorPage.ts`): while the `style` fingerprint is unchanged, the parent only sends `postMessage({ type: 'cms-render', html })` and the iframe patches the new markup into the existing `<article>`; `srcdoc` is rewritten only when the shell changes (first load, blog CSS / fonts / KaTeX content, previous render was an error page). Patched `<script>`s never execute, so inline script entry points hang off `window` (e.g. `__cmsPreviewDragScan`) and are called by the patch, while the scripts themselves ship in the initial document; components with random ids are kept whole by `stableKey()` (`data-repo` / `data-song-id`) and only swapped when that key changes.
+- **Drag to reorder**: `preview-images.mjs` tags images with `data-cms-gid` / `data-cms-idx` and returns their source ranges; `preview-drag.js` only paints an insertion marker while dragging (no other image moves), and on drop the parent rewrites the group's tokens with `reorderImageTokens()` (keeping blank lines between images) and writes them back with `execCommand('insertText')` so the browser undo stack works. Preconditions: LF-only body, `state.body === state.previewBody`, at least two consecutive images.
+- **Scroll sync**: a cross-origin iframe only allows `postMessage`; sends are rAF-throttled, echoes are detected via each side's last user scroll timestamp, and the preview's position is never written back into the textarea.
+- **Autosave**: the timer is created with the view and cleared in `__cleanup`; `doSave` freezes its payload before the request and snapshots against it, keeps `state.detail.files[lang]` in sync on success, and autosave never calls `navigate` (which would rebuild the editor and lose the caret and undo stack).
+- The ids `#md-editor` / `#btn-save` / `#btn-delete` / `#dirty-badge` / `#f-*` are used by `smoke.mjs` — do not rename them; icon hints go through `data-tip` + `setupTooltip()` (the same text is written to `aria-label`), popovers through `createPopover()`, every dropdown uses `createSelect()` / `createComboSelect()` from `select.ts` and every date field `createDatePicker()` from `date-picker.ts`, never a native `<select>` / `<input type="date">`.
 
-| 语法 | 说明 |
-|---|---|
-| `:::note{name="提示"}`…`:::`（note/tip/important/caution/warning） | Alert 提示块（块级容器，`{name="..."}` 可选） |
-| `::github{repo="owner/repo"}` | GitHub 仓库卡片 |
-| `::music{id="歌曲ID"}` | 网易云音乐卡片 |
-| `::quote[内容]` | 居中引用组件 |
-| `$...$` / `$$...$$` | KaTeX 数学公式 |
-| ```` ```typst ```` | Typst 代码块 → SVG 渲染 |
-| `{中文}(zhong wen)` | 注音（Ruby） |
-| `!!内容!!` | 折叠内容（hover 显示） |
-| `==内容==` | 彩虹文字 |
-| `++内容++` | 下划线 |
-| `![标题图片](./cover.jpg)` | 图片 + figure 标题（`title` 属性作为 figcaption） |
-| ` ```js title="a.js" {3} ins={4} collapse={6-9} showLineNumbers ` | Expressive Code 代码块（标题栏 / 行高亮 / diff / 行号 / 折叠 / 换行 / 终端窗口） |
+## Tests
 
-## 注意事项
-
-- 内容为本地可信数据；预览 iframe 使用 `sandbox="allow-scripts"` 沙箱。
-- 文章信息读取（列表 / 分类 / 概览统计）由 `server/store.mjs` 统一处理：目录并发遍历、文件并发读取，并按文件 `mtime + size` 缓存解析结果。文件被 CMS 保存或外部修改后缓存会自动失效，无需重启。
-- Typst 首次编译需加载原生编译器，约 1-3 秒；失败时预览区显示错误信息。
-- 修改 `server/` 目录下的代码后需要重启 `pnpm cms`（服务端模块不参与 HMR）。
-- **下拉选择一律用 `src/select.ts` 的 `createSelect()`**（界面里的原生 `<select>` 已全部替换）：返回值就是触发器本身，`.value` / `setOptions(options)` 照旧可用，值变化走 `onChange` 回调。选项面板挂在 `body` 上并用 `position: fixed` 定位（编辑器工具栏 / 弹窗 / 配置网格各有层叠上下文与 overflow，留在原地会被裁掉或压住），靠近视口底部自动向上翻转、超出可用高度时面板内部滚动；键盘支持 ↑↓ / Home / End / Enter / Esc / 首字母跳转，焦点始终留在触发器上。样式在 `styles.css` 的 `.cms-select-*`（箭头用两条边框画，颜色跟 `currentColor`，深浅色共用一套变量）。⚠️ 不要用触发器的 `blur` 来收起面板：触屏上点选项会先让按钮失焦，选项就永远选不上。
-- **配置页悬浮目录栏**在 `src/pages/config-toc.ts`：目录项必须是 `<button>`，**不能**用 `#anchor` 链接——CMS 是 hash 路由，改 hash 会直接把页面切走；分区列表由 `renderBody` 每次重建表单后调 `setSections()` 刷新；「主题与动效」的分组靠 `FieldDef.group`（同名连续字段为一组，组间一条 `--border-soft` 横线）。
-- **编辑页自动保存**在 `src/pages/EditorPage.ts`：定时器跟界面一起建、在 `__cleanup` 里 `clearInterval`（换路由不残留）。`doSave` 三处要点：① 请求前先固化 `payload` 并按它算快照，请求期间的新输入才不会被误标成已保存（手动保存同样受益）；② 成功后同步 `state.detail.files[lang]`，否则切到另一种语言再切回来会读到打开页面时的旧内容，并被自动保存写回磁盘；③ 自动保存不调 `navigate`——那会重建编辑器 DOM、丢掉光标与撤销栈，slugId 改名真的移动文件夹时才用 `history.replaceState` 静默对齐地址栏。
-- 博客根目录相对路径图片（`/images/xxx.png`）在预览中不会加载（仅本地文件相对路径可用）。
-
-## 测试
-
-`smoke.mjs` 是基于 jsdom 的端到端冒烟测试（真实点击「新建文章」→ 创建 → 编辑 → 实时预览 → 保存 → 删除）。需先启动服务再运行：
+`smoke.mjs` is a jsdom end-to-end smoke suite: it really clicks "new post" → fills title / path / custom category → edits → previews → saves → deletes, and also covers the bulk-mode toggle, media library rendering and upload dialog, the editor's media picker and post info dialog (private toggle / password, category combo), the memos page (create → preview → edit → delete), and the preview image-group metadata plus the pure reorder rewrite functions. Start the server first:
 
 ```bash
-pnpm cms        # 终端 1：启动服务
-pnpm smoke      # 终端 2：运行冒烟测试
+pnpm cms --no-blog        # terminal 1: start the server
+pnpm --filter cms smoke   # terminal 2: run the suite
+# non-default port: CMS_SMOKE_URL=http://localhost:5189/ pnpm --filter cms smoke
 ```
 
-自动保存要等满 60 秒才有动作，没有进冒烟测试（会拖慢整个套件），需要验证时可临时把 `EditorPage.ts` 的 `AUTOSAVE_INTERVAL` 改小。
+jsdom never really loads `srcdoc`, so "did the preview update" assertions accept either a rebuilt `srcdoc` or a `cms-render` message. Autosave needs a full 60 seconds and is left out of the suite (lower `AUTOSAVE_INTERVAL` temporarily when verifying it). The memos section only runs the full flow when `siteConfig.memos.enable` is on with `provider: local`; under the default config it asserts the "not editable" notice instead, so the suite passes either way.

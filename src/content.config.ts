@@ -1,7 +1,7 @@
 import { defineCollection } from 'astro:content';
 import { z } from 'astro/zod'; 
 import { glob } from "astro/loaders";
-
+import { memoLoader } from './utils/memos/provider';
 const blogCollection = defineCollection({
     loader: glob({ pattern: '**/[^_]*.md', base: "./src/content/blog" }),
     schema: z.object({
@@ -13,11 +13,22 @@ const blogCollection = defineCollection({
         slugId: z.string(),
         category: z.string().optional(),
         pinTop: z.number().optional().default(0),
+        password: z.preprocess(
+            (value) => (value === null || value === undefined ? undefined : String(value).trim()),
+            z.string().min(1, 'the password cannot be empty.'),
+        ).optional(),
     }),
 })
 
 const specCollection = defineCollection({
     loader: glob({ pattern: '**/[^_]*.md', base: "./src/content/spec" }),
+})
+
+const memosCollection = defineCollection({
+    loader: memoLoader(),
+    schema: z.object({
+        date: z.coerce.date().optional(),
+    }),
 })
 
 const stropheCollection = defineCollection({
@@ -27,5 +38,6 @@ const stropheCollection = defineCollection({
 export const collections = {
     blog: blogCollection,
     spec: specCollection,
+    memos: memosCollection,
     strophe: stropheCollection,
 }

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { visit } from 'unist-util-visit';
-import { getLqipGradient } from '../utils/getLqipColors';
+import { getLqipGradient } from '../utils/image/getLqipColors';
 import type { ImageData, Root } from 'mdast';
 import type { Properties } from 'hast';
 import type { VFile } from 'vfile';
@@ -24,7 +24,6 @@ export function remarkLqip(options: RemarkLqipOptions = {}) {
     const promises: Promise<void>[] = [];
 
     visit(tree, 'image', (node) => {
-      // 只处理本地图片
       if (node.url.startsWith('http') || node.url.startsWith('/')) return;
 
       promises.push(

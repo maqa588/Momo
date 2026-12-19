@@ -4,7 +4,7 @@ import Markdown from '@components/misc/Markdown.astro'
 import Cover from '@components/Cover.astro'
 import FabMenu from '@components/control/FabMenu.astro'
 
-import { getStrophe } from '@utils/contentUtils'
+import { getStrophe } from '@utils/content/contentUtils'
 
 import { siteConfig } from '@/config'
 import i18nit from '@i18n/translation'
@@ -22,16 +22,22 @@ const strophePost = await getStrophe(currentLang, 'intro');
 if (!strophePost) {
     throw new Error('No strophe post found');
 }
-const { Content } = await render(strophePost);
+const { Content, remarkPluginFrontmatter } = await render(strophePost);
 
 const pageTitle = t("header.strophe") + " - " + siteConfig.title;
 // SEO：用该页 Cover 文案作为描述，避免多个页面共用同一段描述
 const pageDescription = `${t("cover.title.strophe")} - ${t("cover.subTitle.strophe")}`;
 ---
-<MainPageLayout title={pageTitle} lang={currentLang} description={pageDescription} markdownFont={true}>
+<MainPageLayout
+    title={pageTitle}
+    lang={currentLang}
+    description={pageDescription}
+    quoteFont={remarkPluginFrontmatter.hasQuote === true}
+    mathStyles={remarkPluginFrontmatter.hasMath === true}
+>
     <div class="mx-auto w-full max-w-[var(--page-width)]">
         <Cover title={t("cover.title.strophe")} subTitle={t("cover.subTitle.strophe")}/>
-        <Markdown class="mb-6 markdown-content">
+        <Markdown class="mb-6 markdown-content" images={remarkPluginFrontmatter.hasImage === true}>
             <Content />
         </Markdown>
     </div>

@@ -7,65 +7,105 @@ import type { FriendLink } from "./types/friend"
 import type { I18nConfig } from "./types/i18n"
 
 export const siteConfig: SiteConfig = {
-    title: "Maqa Blog", // Title of the site, used in the tab in the browser and in SEO
-    subTitle: "maqa的小屋", // Subtitle of the site
-    rootSiteUrl: "https://www.maqa.top", // Root URL of the site, used for generating absolute URLs for SEO and social sharing
+    title: "Maqa Blog", // Site title, used in the browser tab and in SEO
+    subTitle: "maqa的小屋",
+    // Fallback meta description / og:description; a per-language map keeps English pages from inheriting the Chinese text.
+    description: {
+        "zh-cn": "愿公平与博爱永世不灭，用冰冷的理性温暖世界。",
+        en: "Let justice and empathy prevail; let cold logic warm the world.",
+    },
+    rootSiteUrl: "https://www.maqa.top", // Root URL, used for absolute URLs in SEO and social sharing
 
-    favicon: "/favicon/favicon.ico", // Path of the favicon, relative to the /public directory
+    favicon: "/favicon/favicon.svg", // Favicon path, relative to the /public directory
+
+    // Top-left logo. Off by default: the site title is shown instead.
+    // When on, the image replaces the title; set `text: true` to show both side by side.
+    // `image` is relative to /public when it starts with '/', otherwise relative to /src (e.g. assets/logo.svg);
+    // png / jpg / webp / gif / ico / svg all work, and an SVG is inlined so `fill="currentColor"` follows the theme.
+    logo: {
+        enable: false,
+        image: "/logo.svg",
+        text: false,
+    },
 
     pageSize: 6, // Number of posts per page
     toc: {
         enable: true,
-        depth: 3 // Max depth of the table of contents, between 1 and 4
+        depth: 3 // Max TOC depth (1 - 4)
     },
     blogNavi: {
-        enable: true // Whether to enable blog navigation in the blog footer
+        enable: true // Enable blog navigation in the article footer
+    },
+    externalLink: {
+        // Show a confirmation dialog before leaving the site through an external link.
+        // Links to subdomains of this site's own root domain (e.g. www.motues.top for momo.motues.top) are not intercepted.
+        enable: true
     },
     comments: {
-        enable: true, // Whether to enable comments
-        platform: "default", // Comment platform, set "default" to use Momo-backend, also supports "twikoo"
+        enable: true,
+        platform: "default", // Comment platform: "default" (Momo-backend) or "twikoo"
         backendUrl: "https://api.maqa.top" // Backend URL for comments
     },
+    analytics: {
+        enable: false, // Site analytics; false outputs no script and no preconnect
+        // The complete <script> tags to put in <head> (several are allowed). Replace the whole
+        // value to switch to Plausible / Google Analytics / Baidu Tongji / another Umami instance.
+        script: '',
+        spaPageView: false // Report one pageview after swup navigation (Umami only: window.umami.track)
+    },
+    memos: {
+        enable: false, // Show the Memos page and its header link; kept off by default
+        // Data source: "local" reads src/content/memos at build time (one Markdown file per memo);
+        // "memos-api" fetches your self-hosted Memos instance in the browser at runtime.
+        provider: "local",
+        // memos-api options, e.g. { apiUrl: "https://memos.example.com", filter: 'visibility == "PUBLIC"', pageSize: 50 }
+        // The token can also come from the MEMOS_TOKEN environment variable (it wins over options.token).
+        // options: {},
+    },
     theme: {
-        AOS: true, // Whether to enable AOS (Animate On Scroll) for animations
-        LQIP: true, // Whether to enable LQIP (Low-Quality Image Placeholder) for image placeholders
-        PhotoSwipe: true, // Whether to enable PhotoSwipe for image viewer
+        AOS: true, // Enable entrance animations (built in; key name kept for compatibility)
+        LQIP: true, // Enable LQIP image placeholders
+        PhotoSwipe: true, // Enable the image lightbox
+        readingProgress: true, // Show the reading progress bar (2px) at the top of article pages
+        themeReveal: {
+            enable: false // Animate light/dark switches as a circle expanding from the toggle button (View Transitions; browsers without it switch instantly)
+        },
         imageCollage: {
-            enable: true, // Whether to automatically arrange consecutive images into a grid (collage)
+            enable: true, // Merge consecutive images into a grid (collage)
             maxColumns: 4 // Max images per row in a collage (2 - 6); the actual number is chosen automatically
         },
         postCard: {
-            imageMode: "top" // Cover image mode for article cards: "top" shows the image above the content; "background" uses the image as the card background, fading to transparent from right to left
+            imageMode: "top" // Cover mode of article cards: "top" = image above the content; "background" = image as the card background, fading out from right to left
         },
         photoCover: {
-            enable: false, // Whether to use a full-screen photo as the background of the home page; the title and subtitle are centered, and everything smoothly returns to the normal style as you scroll down
-            image: "/cover.jpg", // Photo path: relative to the /public directory if it starts with '/', otherwise relative to the /src directory (e.g. assets/cover.jpg). The blurred placeholder is generated at build time, so there is no small image to prepare by hand
-            mask: 0.5 // Opacity (0 - 1) of the black mask over the photo, fading away as you scroll down
+            enable: false, // Full-screen photo background on the home page; the title/subtitle return to the normal style on scroll
+            image: "/cover.jpg", // Photo path: '/'-prefixed = /public, otherwise /src (e.g. assets/cover.jpg); the blurred placeholder is generated at build time
+            mask: 0.5 // Black mask opacity over the photo (0 - 1), fading out on scroll
         },
         overlayScrollbars: {
-            enable: true, // Whether to replace the browser's default scrollbar with OverlayScrollbars (overlay style, can auto-hide)
-            autoHide: "leave", // When to hide the scrollbar: "never" always visible; "scroll" hidden unless scrolling; "move" hidden unless the pointer moves over the page or the user scrolls; "leave" hidden when the pointer leaves the page or the user isn't scrolling
+            enable: true, // Replace the browser's scrollbar with OverlayScrollbars
+            autoHide: "leave", // When to hide: "never"; "scroll" = unless scrolling; "move" = unless the pointer moves; "leave" = pointer leaves or idle
             size: 8 // Scrollbar thickness in pixels
         }
     },
     expressiveCode: {
-        enable: true, // Whether to enable Expressive Code for code blocks; when false, code blocks fall back to plain text without highlighting (same in the CMS preview)
-        theme: "one-dark-pro" // Shiki theme of code blocks, e.g. "one-dark-pro", "github-dark", "vitesse-dark"; one theme is used for both light and dark mode
+        enable: true, // Enable Expressive Code; false falls back to plain code blocks (also in the CMS preview)
+        theme: "one-dark-pro" // Shiki theme of code blocks, used for both light and dark mode
     }
 }
 
 export const profileConfig: ProfileConfig = {
-    avatar: "assets/Motues.jpg", // Relative to the /src directory. Relative to the /public directory if it starts with '/'
-    name: "Spencer Maqa", // Used in the footer of the blog
+    avatar: "assets/Motues.jpg", // Relative to /src; '/'-prefixed = /public
+    name: "Spencer Maqa", // Author name, used in the footer
     description: "Stay Hungry, Stay Foolish", // Used in SEO
-    indexPage: "https://www.maqa.top", // The homepage, used in footer and SEO
-    startYear: 2014, // The year the site was created, used in the footer
+    indexPage: "https://www.maqa.top", // Homepage, used in the footer and SEO
+    startYear: 2014, // Year the site was created, used in the footer
 }
 
 export const licenseConfig: LicenseConfig = {
-	enable: true, // Whether to enable license information
-	name: "CC BY-NC-SA 4.0", // License name
-	url: "https://creativecommons.org/licenses/by-nc-sa/4.0/", // License URL
+	enable: true,
+	name: "CC BY-NC-SA 4.0",
+	url: "https://creativecommons.org/licenses/by-nc-sa/4.0/",
 };
 
 export const i18nConfig: I18nConfig = {
@@ -79,6 +119,7 @@ export const i18nConfig: I18nConfig = {
                     archive: "文章归档",
                     about: "关于",
                     friends: "友链",
+                    memos: "碎碎念",
                     strophe: "Strophe 活字",
                 },
                 subTitle: {
@@ -86,6 +127,7 @@ export const i18nConfig: I18nConfig = {
                     archive: "共 {count} 篇文章", // {count} will be replaced with the total number of articles
                     about: "一个极简的Blog模板",
                     friends: "有趣的灵魂",
+                    memos: "记录生活的点点滴滴",
                     strophe: "专为 Apple 平台打造的高性能、专业级字幕制作工具。",
                 }
             }
@@ -97,6 +139,7 @@ export const i18nConfig: I18nConfig = {
                     archive: "Archive",
                     about: "About",
                     friends: "Friends",
+                    memos: "Memos",
                     strophe: "Strophe",
                 },
                 subTitle: {
@@ -104,6 +147,7 @@ export const i18nConfig: I18nConfig = {
                     archive: "Total of {count} articles",
                     about: "A minimalist blog template",
                     friends: "Interesting Souls",
+                    memos: "Capturing the little moments of life",
                     strophe: "A high-performance, professional-grade subtitle authoring tool built natively for Apple platforms.",
                 }
             }

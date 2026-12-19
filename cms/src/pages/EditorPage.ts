@@ -1,9 +1,16 @@
 import { api } from '../api'
-import type { ArticleDetail, FrontmatterData } from '../types'
+import type { ArticleDetail, FrontmatterData, PreviewImageGroup, PreviewResult } from '../types'
 import { navigate } from '../router'
 import { el, encodePath, escapeHtml } from '../dom'
-import { createSelect } from '../select'
 import { toast } from '../ui'
+import { closeActiveOverlays, stripExt, videoEmbed } from '../media-shared'
+import { reorderImageTokens } from '../image-order'
+import { createComboSelect, type ComboSelectControl } from '../select'
+import { createDatePicker, type DatePickerControl } from '../date-picker'
+import { openMediaPicker } from './media-picker'
+import { createPopover, type Popover } from '../popover'
+import { createThemeButton, currentTheme, onThemeChange } from '../theme'
+import { cmsSwitch } from '../switch'
 
 interface EditorState {
   path: string
@@ -16,13 +23,31 @@ interface EditorState {
   saving: boolean
   previewTimer: number
   previewSeq: number
+  // 最近一次预览渲染时用的正文，以及它返回的图片分组元数据（拖拽排序回写用）
+  previewBody: string
+  imageGroups: PreviewImageGroup[]
+  // 预览文档外壳（样式 / 字体）的指纹：变了才重写 srcdoc，没变就把 html 打补丁进现有文档
+  previewStyle: string
+  // iframe 里的文档已就绪、可以接收增量更新
+  previewReady: boolean
+  // 刚写过 srcdoc、文档还在加载（这期间的新渲染只能再写一次 srcdoc）
+  previewPending: boolean
+  // 预览里正在拖拽：暂停重建 iframe，拖完再补一次
+  previewHold: boolean
+  previewDirty: boolean
+  // 提示块当前类型（工具栏「提示块」按钮用它插入，拆分的箭头换类型）
+  noteType: string
+  // 链接是否带 target="_blank"（拆分的箭头切换）
+  linkBlank: boolean
+  // 文章信息弹窗：是否开启「私密文章」；只有开启时 password 字段才会写进 frontmatter
+  privateOn: boolean
 }
 
 interface AppRoot extends HTMLElement {
   __cleanup?: () => void
 }
 
-// 自动保存间隔（毫秒）：编辑页每 60 秒检查一次，只在有改动且没有保存在进行时写盘
+// 自动保存间隔（毫秒）：只在有改动且没有保存在进行时写盘
 const AUTOSAVE_INTERVAL = 60_000
 
 export async function renderEditor(root: HTMLElement, path: string) {
@@ -43,12 +68,22 @@ export async function renderEditor(root: HTMLElement, path: string) {
     lang: initialLang,
     detail,
     data: { ...file.data },
-    body: file.content,
+    body: normalizeBody(file.content),
     snapshot: '',
     dirty: false,
     saving: false,
     previewTimer: 0,
     previewSeq: 0,
+    previewBody: '',
+    imageGroups: [],
+    previewStyle: '',
+    previewReady: false,
+    previewPending: false,
+    previewHold: false,
+    previewDirty: false,
+    noteType: 'note',
+    linkBlank: false,
+    privateOn: !!file.data.password,
   }
   state.snapshot = makeSnapshot(state)
 
@@ -56,6 +91,12 @@ export async function renderEditor(root: HTMLElement, path: string) {
   syncForm(state)
   bindTabs(state)
   schedulePreview(state, true)
+}
+
+// 编辑器内部统一用 LF 换行：textarea 的 value 会把 CRLF 归一成 LF，
+// 而预览返回的图片区间是按提交的正文算出来的，不统一就会错位（拖拽排序依赖字符偏移）
+function normalizeBody(text: string) {
+  return text.replace(/\r\n?/g, '\n')
 }
 
 function emptyData(path: string): FrontmatterData {
@@ -76,68 +117,327 @@ function makeSnapshot(state: EditorState) {
   return JSON.stringify({ data: state.data, body: state.body })
 }
 
+// ---------------- 图标 ----------------
+// 顶栏 / 工具栏是纯 icon 按钮（hover 出文字），图标统一 24 视口的线性描边，
+// 只有 GitHub 是实心剪影。字形类图标（B / I / fx / ∑ / “）用文字，和参考图一致。
+const SVG_NS = 'http://www.w3.org/2000/svg'
+
+const ICONS: Record<string, string> = {
+  back: '<path d="M14.5 5.5 8 12l6.5 6.5"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  info: '<path d="M14 3.5H7.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z"/><path d="M14 3.5V8h4"/><path d="M9 12.5h6M9 16.5h4"/>',
+  external:
+    '<path d="M14 4.5h5.5V10"/><path d="M19 5 12 12"/><path d="M18.5 14v4.5a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5V8A1.5 1.5 0 0 1 6 6.5h4.5"/>',
+  folder:
+    '<path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2.5h8A1.5 1.5 0 0 1 20.5 10v8A1.5 1.5 0 0 1 19 19.5H5A1.5 1.5 0 0 1 3.5 18z"/>',
+  eye: '<path d="M3.5 12S6.8 6 12 6s8.5 6 8.5 6-3.2 6-8.5 6S3.5 12 3.5 12Z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff:
+    '<path d="M3.5 12S6.8 6 12 6s8.5 6 8.5 6-3.2 6-8.5 6S3.5 12 3.5 12Z"/><circle cx="12" cy="12" r="3"/><path d="m4.5 4.5 15 15"/>',
+  trash:
+    '<path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="m6.5 7 .9 12.6a1.5 1.5 0 0 0 1.5 1.4h6.2a1.5 1.5 0 0 0 1.5-1.4L17.5 7"/><path d="M10.5 11v6M13.5 11v6"/>',
+  save: '<path d="M5.5 4.5h10l3 3v12a1.5 1.5 0 0 1-1.5 1.5H6.5A1.5 1.5 0 0 1 5 19.5v-13.5A1.5 1.5 0 0 1 6.5 4.5z"/><path d="M9 4.5v5h5.5v-5"/><path d="M9 20v-5.5h6V20"/>',
+  code: '<path d="m9 8.5-4 3.5 4 3.5"/><path d="m15 8.5 4 3.5-4 3.5"/><path d="m13.5 6.5-3 11"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  image:
+    '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.4"/><path d="m4 17 3.9-3.9a1.6 1.6 0 0 1 2.2 0l5.4 5.4"/><path d="m13.6 14.2 2-2a1.6 1.6 0 0 1 2.2 0l2.6 2.6"/>',
+  images:
+    '<rect x="3" y="7" width="12.5" height="12.5" rx="2"/><path d="M7.5 3.5h9A4 4 0 0 1 20.5 7.5v9"/><circle cx="6.8" cy="10.8" r="1.1"/><path d="m3 16 3-2.8 2.7 2.4"/>',
+  video:
+    '<rect x="3" y="5.5" width="13" height="13" rx="2.5"/><path d="m16 10 5-3v10l-5-3"/>',
+  quote: '<path d="M6.5 5.5v13"/><path d="M11 7.5h9M11 12h9M11 16.5h5.5"/>',
+  codeblock: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="m9.5 10.5-2.2 2 2.2 2"/><path d="m14.5 10.5 2.2 2-2.2 2"/>',
+  underline: '<path d="M7 4.5v6.5a5 5 0 0 0 10 0V4.5"/><path d="M5.5 20h13"/>',
+  callout: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11.2v5.3"/><path d="M12 7.9h.01"/>',
+  chevronDown: '<path d="m7 10 5 5 5-5"/>',
+  // 字形类图标也画成同一套线性路径：衬线字体的 em 框会带上下留白，和其他图标对不齐
+  bold: '<path d="M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8"/>',
+  italic: '<path d="M19 4.5h-8.5"/><path d="M13.5 19.5H5"/><path d="M15 4.5 9 19.5"/>',
+  dollar: '<path d="M12 4.5v15"/><path d="M16 7H10.2a2.7 2.7 0 0 0 0 5.4h3.6a2.7 2.7 0 0 1 0 5.4H8"/>',
+  sigma: '<path d="M18.5 8.5v-3h-13l6.5 6.5-6.5 6.5h13v-3"/>',
+  quoteMark:
+    '<circle class="ic-solid" cx="7.9" cy="9.6" r="2.7"/><path class="ic-solid" d="M5.8 11.2 4.9 15.6 8.3 12.8z"/><circle class="ic-solid" cx="16.9" cy="9.6" r="2.7"/><path class="ic-solid" d="M14.8 11.2 13.9 15.6 17.3 12.8z"/>',
+  more: '<circle class="ic-solid" cx="6" cy="12" r="1.35"/><circle class="ic-solid" cx="12" cy="12" r="1.35"/><circle class="ic-solid" cx="18" cy="12" r="1.35"/>',
+  typst: '<path d="M5 5.5h14"/><path d="M12 5.5v13"/>',
+  ruby: '<rect x="5" y="10.5" width="14" height="7.5" rx="2"/><path d="M8.5 6.8h7"/>',
+  arrowRight: '<path d="M4.5 12h14"/><path d="m12.5 6 6 6-6 6"/>',
+  github:
+    '<path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.3 4.7 18.3 5 18.3 5c.6 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/>',
+  music: '<path d="M9 17.5V6.5l10-2v11"/><circle cx="6.8" cy="17.8" r="2.3"/><circle cx="16.8" cy="15.8" r="2.3"/>',
+  rainbow: '<path d="M3.5 17.5a8.5 8.5 0 0 1 17 0"/><path d="M7.5 17.5a4.5 4.5 0 0 1 9 0"/><path d="M10.8 17.5a1.2 1.2 0 0 1 2.4 0"/>',
+}
+
+// 同一个 18px 盒子里，各图标自带的留白并不一致：链接画得偏大、行内代码偏小，
+// 按比例收放一下（只缩放绘制内容，盒子不变）才和其他图标看起来一样重
+const ICON_SCALE: Record<string, number> = {
+  link: 0.87,
+  code: 1.14,
+  // GitHub 剪影本身画满 24 视口，比同菜单里的线性图标大一圈
+  github: 0.86,
+}
+
+function icon(name: string, opts: { filled?: boolean } = {}) {
+  const svg = document.createElementNS(SVG_NS, 'svg')
+  svg.setAttribute('class', 'cms-ic' + (opts.filled ? ' cms-ic--fill' : ''))
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('aria-hidden', 'true')
+  const scale = ICON_SCALE[name]
+  if (scale) svg.style.transform = `scale(${scale})`
+  svg.innerHTML = ICONS[name] || ''
+  return svg
+}
+
+// 顶栏图标按钮：提示文案同时作为 aria-label（按钮本身没有可见文字）
+function iconBtn(
+  id: string,
+  iconName: string,
+  tip: string,
+  onClick: () => void,
+  extra = '',
+) {
+  const btn = el(
+    'button',
+    {
+      class: 'icon-btn' + (extra ? ' ' + extra : ''),
+      id,
+      type: 'button',
+      'data-tip': tip,
+      'aria-label': tip,
+      onclick: onClick,
+    },
+    [],
+  )
+  btn.append(icon(iconName))
+  return btn
+}
+
 // ---------------- 快速插入工具栏 ----------------
 
 interface InsertTool {
-  label: string
-  title: string
-  // 包裹选中文本：[前缀, 后缀]；无选中时光标落在中间
   wrap?: [string, string]
-  // 插入模板：{sel} 替换为选中文本，{cur} 为无选中时的光标落点
   template?: string
+  linePrefix?: string
 }
 
-function buildToolbar(getMd: () => HTMLTextAreaElement | null): HTMLElement {  const noteSelect = createSelect({
-    class: 'tool-select',
-    title: '提示块类型',
-    options: [
-      { value: 'note', label: 'note' },
-      { value: 'tip', label: 'tip' },
-      { value: 'important', label: 'important' },
-      { value: 'caution', label: 'caution' },
-      { value: 'warning', label: 'warning' },
-    ],
-  })
-  const btn = (t: InsertTool) =>
-    el('button', { class: 'tool-btn', title: t.title, onclick: () => applyTool(getMd(), t) }, [t.label])
-  const sep = () => el('span', { class: 'tool-sep' })
+interface ToolDef extends InsertTool {
+  tip: string
+  hint?: string
+  icon: string
+  filled?: boolean
+  id?: string
+  kind?: 'media' | 'callout' | 'link' | 'video'
+}
 
-  return el('div', { class: 'editor-toolbar' }, [
-    btn({ label: '加粗', title: '加粗 **文字**', wrap: ['**', '**'] }),
-    btn({ label: '斜体', title: '斜体 *文字*', wrap: ['*', '*'] }),
-    btn({ label: '代码', title: '行内代码 `code`', wrap: ['`', '`'] }),
-    btn({ label: '链接', title: '链接 [文字](https://…)', template: '[{sel}]({cur}https://)' }),
-    btn({ label: '图片', title: '图片 ![描述](./图片.png)', template: '![{sel}]({cur}./图片.png)' }),
-    btn({ label: '引用', title: '居中引用 ::quote[内容]', wrap: ['::quote[', ']'] }),
-    sep(),
-    btn({ label: '代码块', title: '代码块 ```lang', wrap: ['```\n', '\n```'] }),
-    btn({ label: 'Typst', title: 'Typst 代码块 ```typst', wrap: ['```typst\n', '\n```'] }),
-    sep(),
-    btn({ label: '公式', title: '行内公式 $…$', wrap: ['$', '$'] }),
-    btn({ label: '块公式', title: '块公式 $$…$$', wrap: ['$$\n', '\n$$'] }),
-    sep(),
-    noteSelect,
-    el('button', {
+// 分组顺序即工具栏里被竖线切开的位置
+const TOOL_GROUPS: ToolDef[][] = [
+  [
+    { tip: '加粗', hint: '**文字**', icon: 'bold', wrap: ['**', '**'] },
+    { tip: '斜体', hint: '*文字*', icon: 'italic', wrap: ['*', '*'] },
+    { tip: '下划线', hint: '++文字++', icon: 'underline', wrap: ['++', '++'] },
+  ],
+  [
+    { tip: '链接', hint: linkHint(false), icon: 'link', kind: 'link' },
+    { tip: '图片', hint: '![描述](./图片.png)', icon: 'image', template: '![{sel}]({cur}./图片.png)' },
+    { tip: '媒体库', hint: '本文图片 / public 图片', icon: 'images', id: 'tool-media', kind: 'media' },
+    { tip: '视频', hint: '从 public 媒体库插入 HTML5 视频', icon: 'video', id: 'tool-video', kind: 'video' },
+  ],
+  [
+    { tip: '引用', hint: '> 文字（多行逐行加）', icon: 'quote', linePrefix: '> ' },
+    { tip: '自定义引用', hint: ':::quote … :::', icon: 'quoteMark', template: ':::quote\n{sel}{cur}{ph:内容}\n:::' },
+  ],
+  [
+    { tip: '行内代码', hint: '`code`', icon: 'code', wrap: ['`', '`'] },
+    { tip: '代码块', hint: '```lang', icon: 'codeblock', wrap: ['```\n', '\n```'] },
+  ],
+  [
+    { tip: '行内公式', hint: '$…$', icon: 'dollar', wrap: ['$', '$'] },
+    { tip: '块公式', hint: '$$…$$', icon: 'sigma', wrap: ['$$\n', '\n$$'] },
+  ],
+  [{ tip: '提示块', hint: ':::note{name="提示"}', icon: 'callout', kind: 'callout' }],
+]
+
+// 博客专属语法收进工具栏末尾的「更多」菜单，避免一行太长
+const MORE_TOOLS: ToolDef[] = [
+  { tip: 'Typst 代码块', icon: 'typst', wrap: ['```typst\n', '\n```'], hint: '```typst' },
+  { tip: 'GitHub 仓库卡片', icon: 'github', filled: true, template: '::github{repo="{cur}{sel}{ph:owner/repo}"}', hint: '::github' },
+  { tip: '网易云音乐卡片', icon: 'music', template: '::music{id="{cur}{sel}{ph:歌曲ID}"}', hint: '::music' },
+  { tip: '注音（Ruby）', icon: 'ruby', template: '{{sel}{ph:中文}}({cur}pinyin)', hint: '{中}(zhōng)' },
+  { tip: '折叠（hover 显示）', icon: 'eyeOff', wrap: ['!!', '!!'], hint: '!!内容!!' },
+  { tip: '彩虹文字', icon: 'rainbow', wrap: ['==', '=='], hint: '==内容==' },
+]
+
+// 链接两种写法：要不要 target="_blank"（站内文章一般不加，外链一般要加）
+function linkHint(blank: boolean) {
+  return blank ? '[文字](https://…){target="_blank"}' : '[文字](https://…)'
+}
+
+function linkTemplate(blank: boolean) {
+  return blank ? '[{sel}]({cur}https://){target="_blank"}' : '[{sel}]({cur}https://)'
+}
+
+// 色点必须和正文里的提示块图标同色：颜色取自 src/styles/markdown.css 的
+// .note / .tip / .important / .warning / .caution 图标（data:image/svg 的 fill），改色时两处一起改
+const NOTE_TYPES = [
+  { value: 'note', label: 'note', color: '#757575' },
+  { value: 'tip', label: 'tip', color: '#009400' },
+  { value: 'important', label: 'important', color: '#4cb3d4' },
+  { value: 'caution', label: 'caution', color: '#e13238' },
+  { value: 'warning', label: 'warning', color: '#e6a700' },
+]
+
+function buildToolbar(root: HTMLElement, state: EditorState, pop: Popover): HTMLElement {
+  const bar = el('div', { class: 'editor-toolbar', id: 'editor-toolbar', role: 'toolbar', 'aria-label': '快速插入' })
+  const getMd = () => document.querySelector('#md-editor') as HTMLTextAreaElement | null
+
+  const toolButton = (def: ToolDef) => {
+    const btn = el(
+      'button',
+      {
+        class: 'tool-btn',
+        type: 'button',
+        id: def.id,
+        'data-tip': def.tip,
+        'data-tip-hint': def.hint,
+        'aria-label': def.tip,
+      },
+      [],
+    )
+    btn.append(icon(def.icon, { filled: def.filled }))
+    btn.addEventListener('click', () => {
+      if (def.kind === 'media') {
+        pickMedia(root, state)
+        return
+      }
+      if (def.kind === 'video') {
+        pickVideo(root, state)
+        return
+      }
+      if (def.kind === 'callout') {
+        insertCallout(getMd(), state.noteType)
+        return
+      }
+      if (def.kind === 'link') {
+        applyTool(getMd(), { template: linkTemplate(state.linkBlank) })
+        return
+      }
+      applyTool(getMd(), def)
+    })
+    return btn
+  }
+
+  // 拆分按钮：左边主按钮用「当前选项」插入，右边箭头换选项。
+  // 菜单锚在整颗拆分按钮上（不是箭头），下拉面板才会和按钮左边对齐
+  const splitButton = (
+    def: ToolDef,
+    caret: { tip: string; hint: string; aria: string },
+    onCaret: (anchor: HTMLElement, main: HTMLButtonElement) => void,
+  ) => {
+    const main = toolButton(def)
+    const caretBtn = el(
+      'button',
+      {
+        class: 'tool-caret',
+        type: 'button',
+        'data-tip': caret.tip,
+        'data-tip-hint': caret.hint,
+        'aria-label': caret.aria,
+      },
+      [icon('chevronDown')],
+    )
+    const wrap = el('div', { class: 'tool-split' }, [main, caretBtn])
+    caretBtn.addEventListener('click', () => onCaret(wrap, main))
+    return wrap
+  }
+
+  TOOL_GROUPS.forEach((group, i) => {
+    if (i > 0) bar.append(el('span', { class: 'tool-sep' }))
+    for (const def of group) {
+      if (def.kind === 'callout') {
+        const wrap = splitButton(
+          def,
+          { tip: '提示块类型', hint: 'note / tip / important / caution / warning', aria: '选择提示块类型' },
+          (anchor, main) => openNoteTypes(pop, anchor, main, state),
+        )
+        // 主按钮的提示跟着当前类型变
+        wrap.querySelector('.tool-btn')?.setAttribute('data-tip-hint', `:::${state.noteType}{name="提示"}`)
+        bar.append(wrap)
+        continue
+      }
+      if (def.kind === 'link') {
+        bar.append(
+          splitButton(
+            def,
+            { tip: '链接打开方式', hint: '当前页 / 新标签页（target="_blank"）', aria: '选择链接打开方式' },
+            (anchor, main) => openLinkMode(pop, anchor, main, state),
+          ),
+        )
+        continue
+      }
+      bar.append(toolButton(def))
+    }
+  })
+
+  const more = el(
+    'button',
+    {
       class: 'tool-btn',
-      title: '提示块 :::note{name="提示"} 内容 :::（上方下拉选择类型）',
-      onclick: () => applyTool(getMd(), { template: `:::${noteSelect.value}{name="提示"}\n{sel}{cur}{ph:内容}\n:::` }),
-    }, ['提示块']),
-    btn({ label: 'GitHub', title: 'GitHub 仓库卡片 ::github{repo="owner/repo"}', template: '::github{repo="{cur}owner/repo"}' }),
-    btn({ label: '音乐', title: '网易云音乐卡片 ::music{id="歌曲ID"}', template: '::music{id="{cur}歌曲ID"}' }),
-    btn({ label: '注音', title: '注音 {中文}(pinyin)', template: '{{sel}中文}({cur}pinyin)' }),
-    btn({ label: '模糊', title: '模糊内容（hover 显示）!!文字!!', wrap: ['!!', '!!'] }),
-    btn({ label: '彩虹', title: '彩虹文字 ==文字==', wrap: ['==', '=='] }),
-    btn({ label: '下划线', title: '下划线 ++文字++', wrap: ['++', '++'] }),
-  ])
+      id: 'tool-more',
+      type: 'button',
+      'data-tip': '更多语法',
+      'data-tip-hint': 'Typst · GitHub · 音乐 · 注音 · 折叠 · 彩虹',
+      'aria-label': '更多语法',
+      'aria-haspopup': 'menu',
+    },
+    [icon('more')],
+  )
+  more.addEventListener('click', () => {
+    pop.open(
+      more,
+      (box) => {
+        box.append(el('div', { class: 'cms-pop-head' }, ['博客专属语法']))
+        for (const def of MORE_TOOLS) {
+          box.append(
+            popItem(pop, def.tip, def.hint || '', icon(def.icon, { filled: def.filled }), () => {
+              applyTool(getMd(), def)
+            }),
+          )
+        }
+      },
+    )
+  })
+
+  // 「更多」紧跟在最后一个动作后面（不贴右边缘），和左边一样只隔一条竖线
+  bar.append(el('span', { class: 'tool-sep' }), more)
+  return bar
 }
 
 // 在光标处插入 / 包裹选中文本，随后触发 input 事件更新状态与预览
-function applyTool(md: HTMLTextAreaElement | null, tool: { wrap?: [string, string]; template?: string }) {
+function applyTool(md: HTMLTextAreaElement | null, tool: InsertTool) {
   if (!md) return
-  if (!tool.wrap && !tool.template) return
+  if (!tool.wrap && !tool.template && !tool.linePrefix) return
   const start = md.selectionStart
   const end = md.selectionEnd
   const sel = md.value.slice(start, end)
+
+  // 行前缀工具（引用 > ）：按行处理，不能把多行选中压成一行
+  if (tool.linePrefix) {
+    const prefix = tool.linePrefix
+    const lineStart = md.value.lastIndexOf('\n', start - 1) + 1
+    if (start === end) {
+      md.setRangeText(prefix, lineStart, lineStart, 'end')
+      md.setSelectionRange(start + prefix.length, start + prefix.length)
+    } else {
+      const block = md.value.slice(lineStart, end)
+      const prefixed = block
+        .split('\n')
+        .map((line) => prefix + line)
+        .join('\n')
+      md.setRangeText(prefixed, lineStart, end, 'end')
+      md.setSelectionRange(lineStart + prefixed.length, lineStart + prefixed.length)
+    }
+    md.focus()
+    md.dispatchEvent(new Event('input', { bubbles: true }))
+    return
+  }
 
   let text: string
   let caret: number // 插入后光标相对插入文本的偏移
@@ -148,14 +448,14 @@ function applyTool(md: HTMLTextAreaElement | null, tool: { wrap?: [string, strin
   } else {
     const t = tool.template as string
     const hasSel = sel.length > 0
-    const useSel = t.includes('{sel}')
     // {ph:占位词} 仅在无选中时保留，避免与选中内容叠加；{cur} 用哨兵标记后定位光标
     const sentinel = '\u0000'
     const withCur = t.replace('{sel}', hasSel ? sel : '').replace('{cur}', sentinel)
     const resolved = withCur.replace(/\{ph:([^}]*)\}/g, hasSel ? '' : '$1')
     const curIdx = resolved.indexOf(sentinel)
     text = resolved.replace(sentinel, '')
-    caret = hasSel && useSel ? text.length : Math.max(0, curIdx)
+    // 有 {cur} 就落在它标记的位置（链接 / 图片 / 注音等参数处），没有则落在末尾
+    caret = curIdx >= 0 ? curIdx : text.length
   }
 
   md.setRangeText(text, start, end, 'end')
@@ -164,87 +464,219 @@ function applyTool(md: HTMLTextAreaElement | null, tool: { wrap?: [string, strin
   md.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
+function insertCallout(md: HTMLTextAreaElement | null, type: string) {
+  applyTool(md, { template: `:::${type}{name="提示"}\n{sel}{cur}{ph:内容}\n:::` })
+}
+
+// 提示块类型菜单：选中的类型会成为主按钮的插入类型
+// 菜单锚在整颗拆分按钮上，所以面板左边和按钮左边对齐（不是跟着箭头走）
+function openNoteTypes(pop: Popover, anchor: HTMLElement, main: HTMLButtonElement, state: EditorState) {
+  openChoices(pop, anchor, {
+    head: '提示块类型',
+    current: state.noteType,
+    items: NOTE_TYPES,
+    onPick: (value) => {
+      state.noteType = value
+      main.setAttribute('data-tip-hint', `:::${value}{name="提示"}`)
+      toast(`提示块类型：${value}`)
+    },
+  })
+}
+
+// 链接打开方式：站内文章一般当前页，外链一般要 target="_blank"
+function openLinkMode(pop: Popover, anchor: HTMLElement, main: HTMLButtonElement, state: EditorState) {
+  openChoices(pop, anchor, {
+    head: '链接打开方式',
+    current: state.linkBlank ? 'blank' : 'same',
+    items: [
+      { value: 'same', label: '当前页打开', icon: 'arrowRight' },
+      { value: 'blank', label: '新标签页打开', note: '_blank', icon: 'external' },
+    ],
+    onPick: (value) => {
+      state.linkBlank = value === 'blank'
+      main.setAttribute('data-tip-hint', linkHint(state.linkBlank))
+      toast(state.linkBlank ? '链接：新标签页打开（target="_blank"）' : '链接：当前页打开')
+    },
+  })
+}
+
+interface ChoiceItem {
+  value: string
+  label: string
+  // 右侧语法提示
+  note?: string
+  // 左边是色点（提示块类型）还是图标（链接打开方式）
+  color?: string
+  icon?: string
+}
+
+// 拆分按钮共用的选项菜单
+function openChoices(
+  pop: Popover,
+  anchor: HTMLElement,
+  opts: { head: string; current: string; items: ChoiceItem[]; onPick: (value: string) => void },
+) {
+  pop.open(anchor, (box) => {
+    box.append(el('div', { class: 'cms-pop-head' }, [opts.head]))
+    for (const item of opts.items) {
+      let lead: Node
+      if (item.color) {
+        const dot = el('span', { class: 'cms-pop-dot' })
+        dot.style.color = item.color
+        lead = dot
+      } else {
+        lead = icon(item.icon || 'chevronDown')
+      }
+      const row = popItem(pop, item.label, item.note || '', lead, () => opts.onPick(item.value))
+      if (item.value === opts.current) row.append(el('span', { class: 'cms-pop-current' }, ['当前']))
+      box.append(row)
+    }
+  })
+}
+
+// ---------------- 工具提示 ----------------
+// 原生 title 延迟长、样式不可控，这里统一画一个深色气泡（提示文案 + 语法示例）
+function setupTooltip(): () => void {
+  const tip = el('div', { class: 'cms-tip', role: 'tooltip' })
+  document.body.append(tip)
+  let owner: HTMLElement | null = null
+  let timer = 0
+
+  const place = (target: HTMLElement) => {
+    const r = target.getBoundingClientRect()
+    const t = tip.getBoundingClientRect()
+    let left = r.left + r.width / 2 - t.width / 2
+    left = Math.max(8, Math.min(left, window.innerWidth - t.width - 8))
+    let top = r.bottom + 8
+    if (top + t.height > window.innerHeight - 8) top = Math.max(8, r.top - t.height - 8)
+    tip.style.left = `${Math.round(left)}px`
+    tip.style.top = `${Math.round(top)}px`
+  }
+
+  const show = (target: HTMLElement) => {
+    const text = target.getAttribute('data-tip')
+    if (!text) return
+    tip.replaceChildren(el('span', { class: 'cms-tip-text' }, [text]))
+    const hint = target.getAttribute('data-tip-hint')
+    if (hint) tip.append(el('span', { class: 'cms-tip-hint' }, [hint]))
+    owner = target
+    tip.classList.add('show')
+    place(target)
+  }
+
+  const hide = () => {
+    clearTimeout(timer)
+    owner = null
+    tip.classList.remove('show')
+  }
+
+  const onOver = (e: MouseEvent) => {
+    const target = (e.target as Element | null)?.closest?.('[data-tip]') as HTMLElement | null
+    if (!target || target === owner) return
+    clearTimeout(timer)
+    timer = window.setTimeout(() => show(target), 240)
+  }
+  const onOut = (e: MouseEvent) => {
+    const target = (e.target as Element | null)?.closest?.('[data-tip]') as HTMLElement | null
+    if (!target) return
+    const next = e.relatedTarget as Node | null
+    if (next instanceof Node && target.contains(next)) return
+    hide()
+  }
+  const onFocusIn = (e: FocusEvent) => {
+    const target = (e.target as Element | null)?.closest?.('[data-tip]') as HTMLElement | null
+    if (target) show(target)
+  }
+
+  document.addEventListener('mouseover', onOver)
+  document.addEventListener('mouseout', onOut)
+  document.addEventListener('focusin', onFocusIn)
+  document.addEventListener('focusout', hide)
+  document.addEventListener('wheel', hide, { passive: true })
+  document.addEventListener('scroll', hide, true)
+
+  return () => {
+    clearTimeout(timer)
+    document.removeEventListener('mouseover', onOver)
+    document.removeEventListener('mouseout', onOut)
+    document.removeEventListener('focusin', onFocusIn)
+    document.removeEventListener('focusout', hide)
+    document.removeEventListener('wheel', hide)
+    document.removeEventListener('scroll', hide, true)
+    tip.remove()
+  }
+}
+
+// ---------------- 弹出菜单（更多语法 / 提示块类型） ----------------
+// 浮层本体在 src/popover.ts（顶栏的主题菜单也用它），这里只放菜单项
+
+function popItem(pop: Popover, label: string, syntax: string, iconNode: Node, onClick: () => void) {
+  const btn = el('button', { class: 'cms-pop-item', type: 'button', role: 'menuitem' }, [
+    el('span', { class: 'cms-pop-icon' }, [iconNode]),
+    el('span', { class: 'cms-pop-label' }, [label]),
+  ])
+  if (syntax) btn.append(el('span', { class: 'cms-pop-syntax' }, [syntax]))
+  btn.addEventListener('click', () => {
+    // 先收起菜单再插入：菜单项本身会随菜单被移除，焦点需要还给编辑器
+    pop.close()
+    onClick()
+  })
+  return btn
+}
+
 // ---------------- 界面骨架 ----------------
 
 function buildShell(root: HTMLElement, state: EditorState) {
-  const shell: HTMLDivElement = el('div', { class: 'editor-shell' }, [
-    el('header', { class: 'cms-header' }, [
-      el('div', { class: 'cms-header-inner editor-header' }, [
-        el('button', { class: 'btn', onclick: () => navigate('#/list') }, ['← 文章列表']),
-        el('div', { class: 'editor-tabs', id: 'lang-tabs' }),
-        el('div', { class: 'editor-actions' }, [
-          el('span', { class: 'dirty-badge', id: 'dirty-badge', hidden: true }, ['● 未保存']),
-          el('span', { class: 'autosave-hint', id: 'autosave-hint', hidden: true }, ['']),
-          el('button', { class: 'btn', id: 'btn-open-blog', title: '在博客中打开当前文章（新标签页）', onclick: () => openInBlog(state) }, ['打开博客']),
-          el('button', { class: 'btn', id: 'btn-open-folder', title: '用系统默认的文件管理器打开当前文章所在文件夹', onclick: () => openFolder(state) }, ['📁 打开文件夹']),
-          el('button', { class: 'btn', onclick: () => togglePreview() }, ['预览开/关']),
-          el('button', { class: 'btn btn-danger', onclick: () => doDelete(state) }, ['删除']),
-          el('button', { class: 'btn btn-primary', id: 'btn-save', onclick: () => doSave(state) }, [
-            '保存 (Ctrl+S)',
+  const pop = createPopover()
+  const stopTips = setupTooltip()
+
+  const shell = el('div', { class: 'editor-shell' }, [
+    el('header', { class: 'editor-header-bar' }, [
+      el('div', { class: 'editor-header' }, [
+        el('div', { class: 'eh-left' }, [
+          iconBtn('btn-back', 'back', '返回文章列表', () => navigate('#/list')),
+          el('div', { class: 'eh-doc' }, [
+            el('div', { class: 'eh-doc-line' }, [
+              el('span', { class: 'eh-title', id: 'doc-title' }, ['未命名']),
+              el('span', { class: 'eh-chip is-draft', id: 'chip-status' }, ['草稿']),
+              el('span', { class: 'eh-chip is-pin', id: 'chip-pin', hidden: true }, ['置顶']),
+            ]),
+            el('div', { class: 'eh-path', id: 'doc-path' }, [state.path]),
           ]),
+        ]),
+        el('div', { class: 'eh-center' }, [
+          el('div', { class: 'editor-tabs', id: 'lang-tabs' }),
+        ]),
+        el('div', { class: 'eh-right' }, [
+          el('span', { class: 'dirty-badge editor-dirty', id: 'dirty-badge', hidden: true }, ['未保存']),
+          el('span', { class: 'autosave-hint', id: 'autosave-hint', hidden: true }, ['']),
+          iconBtn('btn-info', 'info', '文章信息', () => openInfo(state)),
+          el('span', { class: 'eh-sep' }),
+          iconBtn('btn-open-blog', 'external', '在博客中打开', () => void openInBlog(state)),
+          iconBtn('btn-open-folder', 'folder', '打开文章文件夹', () => openFolder(state)),
+          iconBtn('btn-preview', 'eye', '隐藏预览', () => togglePreview()),
+          el('span', { class: 'eh-sep' }),
+          iconBtn('btn-delete', 'trash', '删除文章', () => doDelete(state), 'danger'),
+          iconBtn('btn-save', 'save', '保存', () => doSave(state), 'primary'),
+          el('span', { class: 'eh-sep' }),
+          createThemeButton(),
         ]),
       ]),
     ]),
     el('main', { class: 'editor-main', id: 'editor-main' }, [
       el('section', { class: 'editor-left' }, [
-        el('div', { class: 'form-panel collapsed', id: 'form-panel' }, [
-          el('button', {
-            class: 'form-toggle',
-            id: 'form-toggle',
-            title: '展开/收起文章配置',
-            onclick: toggleFormPanel,
-          }, [
-            el('span', { class: 'form-toggle-icon' }, ['⚙']),
-            el('span', { class: 'form-toggle-text' }, ['文章配置']),
-            el('span', { class: 'form-toggle-arrow' }, ['▾']),
-          ]),
-          el('div', { class: 'form-grid' }, [
-          el('label', { class: 'form-field wide' }, [
-            '标题',
-            el('input', { class: 'input', id: 'f-title' }),
-          ]),
-          el('label', { class: 'form-field' }, [
-            '日期',
-            el('input', { class: 'input', id: 'f-pubdate', type: 'date' }),
-          ]),
-          el('label', { class: 'form-field' }, [
-            '分类',
-            el('input', { class: 'input', id: 'f-category', list: 'cms-editor-cats' }),
-          ]),
-          el('label', { class: 'form-field' }, [
-            'slugId',
-            el('input', { class: 'input mono', id: 'f-slugid', placeholder: '文章标识，如 momo/xxx（不影响文件夹位置）' }),
-          ]),
-          el('label', { class: 'form-field wide' }, [
-            '封面图',
-            el('div', { class: 'form-inline' }, [
-              el('input', { class: 'input', id: 'f-image', placeholder: './cover.jpg' }),
-              el('button', { class: 'btn btn-sm', id: 'btn-upload', onclick: () => pickFile(state) }, [
-                '上传',
-              ]),
-            ]),
-          ]),
-          el('label', { class: 'form-field wide' }, [
-            '描述',
-            el('input', { class: 'input', id: 'f-description' }),
-          ]),
-          el('label', { class: 'form-check' }, [
-            el('input', { type: 'checkbox', id: 'f-draft' }),
-            ' 草稿',
-          ]),
-          el('label', { class: 'form-check' }, [
-            el('input', { type: 'checkbox', id: 'f-pintop' }),
-            ' 置顶',
-          ]),
-          ]),
-        ]),
-        buildToolbar(() => shell.querySelector('#md-editor') as HTMLTextAreaElement | null),
+        buildToolbar(root, state, pop),
         el('textarea', {
           class: 'md-editor',
           id: 'md-editor',
           spellcheck: false,
-          placeholder: '在这里编写 Markdown 正文…\n\n支持博客全部自定义语法：:::note{...}、$公式$、```typst、::github{}、{注音}(かたかな)、!!折叠!!、==彩虹==、++下划线++',
+          placeholder:
+            '在这里编写 Markdown 正文…\n\n支持博客全部自定义语法：:::note{...}、$公式$、```typst、::github{}、{注音}(かたかな)、!!折叠!!、==彩虹==、++下划线++',
         }),
+        el('div', { class: 'editor-status' }, [
+          el('span', { class: 'st-count', id: 'stat-count' }, ['0 字符']),
+          el('span', { class: 'st-lines', id: 'stat-lines' }, ['0 行 · Markdown']),
+        ]),
       ]),
       el('section', { class: 'editor-right', id: 'editor-right' }, [
         el('div', { class: 'preview-bar' }, [
@@ -261,24 +693,26 @@ function buildShell(root: HTMLElement, state: EditorState) {
     ]),
   ])
   root.append(shell)
+  root.append(buildInfoModal(root, state))
 
-  // 分类候选
-  api.meta()
-    .then((m) => {
-      const dl = el('datalist', { id: 'cms-editor-cats' })
-      for (const c of m.categories) dl.append(el('option', { value: c.name }))
-      root.append(dl)
-    })
-    .catch(() => {})
+  bindForm(state)
 
-  // 表单 / 编辑器绑定
-  bindForm(shell, state)
+  const offScrollSync = setupScrollSync(state)
+  const offPreviewTheme = setupPreviewTheme()
+  const offImageReorder = setupImageReorder(state)
+  const offTrap = setupInfoFocusTrap()
 
-  // 编辑区与预览区同步滚动
-  const offScrollSync = setupScrollSync()
-
-  // Ctrl+S 保存
   const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      // 媒体库 / 选图弹窗盖在文章信息弹窗之上：Esc 只关它（由 createOverlay 处理）
+      if (document.querySelector('.media-overlay')) return
+      if (pop.isOpen) {
+        pop.close()
+        return
+      }
+      if (isInfoOpen()) closeInfo()
+      return
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault()
       doSave(state)
@@ -302,90 +736,497 @@ function buildShell(root: HTMLElement, state: EditorState) {
     document.removeEventListener('keydown', onKey)
     window.removeEventListener('beforeunload', onBeforeUnload)
     clearInterval(autosaveTimer)
+    pop.close()
+    stopTips()
+    infoCategory?.closePanel()
+    infoCategory = null
+    infoDate?.closePanel()
+    infoDate = null
     offScrollSync()
+    offPreviewTheme()
+    offImageReorder()
+    offTrap()
+    closeActiveOverlays()
   }
 }
 
-// 折叠 / 展开文章配置表单
-function toggleFormPanel() {
-  const panel = document.querySelector('#form-panel')
-  const arrow = document.querySelector('#form-toggle-arrow')
-  if (!panel) return
-  panel.classList.toggle('collapsed')
-  if (arrow) arrow.textContent = panel.classList.contains('collapsed') ? '▾' : '▴'
+function togglePreview() {
+  const main = document.querySelector('#editor-main')
+  if (!main) return
+  const off = main.classList.toggle('no-preview')
+  const btn = document.querySelector('#btn-preview') as HTMLButtonElement | null
+  if (!btn) return
+  const tip = off ? '显示预览' : '隐藏预览'
+  btn.replaceChildren(icon(off ? 'eyeOff' : 'eye'))
+  btn.setAttribute('data-tip', tip)
+  btn.setAttribute('aria-label', tip)
+}
+
+// ---------------- 文章信息弹窗 ----------------
+
+// 分类下拉挂在文章信息弹窗里；syncForm / 切换语言要直接写它的值，所以记在模块级
+let infoCategory: ComboSelectControl | null = null
+// 发布日期用的是自研日历（src/date-picker.ts）：关闭弹窗 / 换页时要收起面板
+let infoDate: DatePickerControl | null = null
+
+function buildInfoModal(root: HTMLElement, state: EditorState) {
+  // 分类：自研可输入下拉——点箭头选已有分类，也能直接输入新分类（不再用原生 datalist）
+  const category = createComboSelect({
+    id: 'f-category',
+    placeholder: '选择或输入分类',
+    options: [],
+    onChange: (value) => {
+      state.data.category = value
+      markDirty(state)
+    },
+  })
+  // 输入时就同步：继续打字不会失焦，只等 onChange 的话 Ctrl+S 会漏掉刚输入的分类
+  category.input.addEventListener('input', () => {
+    state.data.category = category.value
+    markDirty(state)
+  })
+  infoCategory = category
+  // 已有分类作为候选项；拉取失败也不影响手动输入
+  api.meta()
+    .then((m) => category.setOptions(m.categories.map((c) => ({ value: c.name, label: c.name }))))
+    .catch(() => {})
+
+  // 发布日期：自研日历（原生 input[type=date] 的日期面板跟站点风格不搭，深色模式下尤其突兀）
+  const pubDate = createDatePicker({ id: 'f-pubdate', value: state.data.pubDate })
+  infoDate = pubDate
+
+  const overlay = el('div', { class: 'cms-modal-overlay info-modal-overlay', id: 'info-modal', hidden: true })
+  const panel = el(
+    'div',
+    { class: 'cms-modal info-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'info-title' },
+    [
+      el('div', { class: 'info-head' }, [
+        el('div', { class: 'info-head-text' }, [
+          el('h2', { class: 'info-title', id: 'info-title' }, ['文章信息']),
+          el('p', { class: 'info-sub', id: 'info-sub' }, [`${state.path} · ${state.lang}`]),
+        ]),
+        iconBtn('info-close', 'close', '关闭', () => closeInfo()),
+      ]),
+      el('div', { class: 'info-body' }, [
+        el('div', { class: 'info-grid' }, [
+          el('label', { class: 'info-field wide' }, [
+            el('span', {}, ['标题']),
+            el('input', { class: 'input', id: 'f-title' }),
+          ]),
+          el('label', { class: 'info-field' }, [
+            el('span', {}, ['发布日期']),
+            pubDate,
+          ]),
+          el('div', { class: 'info-field' }, [
+            el('span', {}, ['分类']),
+            category,
+          ]),
+          el('label', { class: 'info-field wide' }, [
+            el('span', {}, ['slugId']),
+            el('input', {
+              class: 'input mono',
+              id: 'f-slugid',
+              placeholder: '文章标识，如 momo/xxx（不影响文件夹位置）',
+            }),
+          ]),
+          el('div', { class: 'info-field wide' }, [
+            el('span', {}, ['封面图']),
+            el('div', { class: 'cover-row' }, [
+              el(
+                'button',
+                {
+                  class: 'cover-thumb',
+                  id: 'cover-thumb',
+                  type: 'button',
+                  title: '点击从媒体库选择封面',
+                  'aria-label': '更换封面图',
+                  onclick: () => pickCover(root, state),
+                },
+                [
+                  el('img', { id: 'cover-img', alt: '', hidden: true }),
+                  el('span', { class: 'cover-empty', id: 'cover-empty' }, ['无封面']),
+                ],
+              ),
+              el('div', { class: 'cover-side' }, [
+                el('input', { class: 'input', id: 'f-image', placeholder: './cover.jpg' }),
+                el('div', { class: 'cover-actions' }, [
+                  el('button', { class: 'btn btn-sm', id: 'btn-upload', type: 'button', onclick: () => pickFile(state) }, ['上传']),
+                  el('button', { class: 'btn btn-sm', id: 'btn-cover-media', type: 'button', onclick: () => pickCover(root, state) }, ['媒体库']),
+                ]),
+              ]),
+            ]),
+          ]),
+          el('label', { class: 'info-field wide' }, [
+            el('span', {}, ['描述']),
+            el('input', { class: 'input', id: 'f-description' }),
+          ]),
+          el('div', { class: 'info-field wide' }, [
+            el('div', { class: 'info-field-head' }, [
+              el('span', {}, ['访问密码']),
+              // 私密文章是显式选项：不勾选时不会写入 password 字段
+              el('label', { class: 'info-toggle-inline' }, [
+                cmsSwitch(el('input', { type: 'checkbox', id: 'f-private' })),
+                el('span', {}, ['私密文章']),
+              ]),
+            ]),
+            el('input', {
+              class: 'input',
+              id: 'f-password',
+              autocomplete: 'off',
+            }),
+          ]),
+          el('div', { class: 'info-toggles' }, [
+            el('label', { class: 'info-toggle' }, [
+              cmsSwitch(el('input', { type: 'checkbox', id: 'f-draft' })),
+              el('span', {}, ['草稿']),
+              el('span', { class: 'info-toggle-sub' }, ['不上线']),
+            ]),
+            el('label', { class: 'info-toggle' }, [
+              cmsSwitch(el('input', { type: 'checkbox', id: 'f-pintop' })),
+              el('span', {}, ['置顶']),
+              el('span', { class: 'info-toggle-sub' }, ['列表顶部']),
+            ]),
+          ]),
+        ]),
+      ]),
+      el('div', { class: 'info-foot' }, [
+        el('span', { class: 'info-note' }, ['「保存」会立即把元信息与正文写入磁盘（也可按 Ctrl + S）。']),
+        el('button', { class: 'btn', id: 'info-done', type: 'button', onclick: () => closeInfo() }, ['完成']),
+        el('button', { class: 'btn btn-primary', id: 'info-save', type: 'button', onclick: () => void saveInfo(state) }, ['保存']),
+      ]),
+    ],
+  )
+  overlay.append(panel)
+  overlay.addEventListener('mousedown', (e) => {
+    if (e.target === overlay) closeInfo()
+  })
+  return overlay
+}
+
+let infoReturnFocus: HTMLElement | null = null
+
+function isInfoOpen() {
+  const overlay = document.querySelector('#info-modal') as HTMLElement | null
+  return !!overlay && !overlay.hidden
+}
+
+function openInfo(state: EditorState) {
+  const overlay = document.querySelector('#info-modal') as HTMLElement | null
+  if (!overlay) return
+  const sub = overlay.querySelector('#info-sub')
+  if (sub) sub.textContent = `${state.path} · ${state.lang} · 修改即时生效`
+  infoReturnFocus = document.activeElement as HTMLElement | null
+  overlay.hidden = false
+  const input = overlay.querySelector('#f-title') as HTMLInputElement | null
+  if (input) {
+    input.focus()
+    input.setSelectionRange(input.value.length, input.value.length)
+  }
+}
+
+function closeInfo() {
+  const overlay = document.querySelector('#info-modal') as HTMLElement | null
+  if (!overlay || overlay.hidden) return
+  overlay.hidden = true
+  infoDate?.closePanel()
+  if (infoReturnFocus?.isConnected) infoReturnFocus.focus()
+  infoReturnFocus = null
+}
+
+// 元信息弹窗里的「保存」：把弹窗内已同步到 state 的元信息和当前正文一起写盘，成功后再收起弹窗
+async function saveInfo(state: EditorState) {
+  const btn = document.querySelector('#info-save') as HTMLButtonElement | null
+  if (btn) btn.disabled = true
+  try {
+    const ok = await doSave(state)
+    if (ok) closeInfo()
+  } finally {
+    if (btn?.isConnected) btn.disabled = false
+  }
+}
+
+// Tab 在弹窗内首尾循环：弹窗是模态的，焦点不该跑到背后的编辑器里
+function trapInfoFocus(e: KeyboardEvent) {
+  const overlay = document.querySelector('#info-modal') as HTMLElement | null
+  if (!overlay || overlay.hidden || e.key !== 'Tab') return
+  // 媒体库 / 选图弹窗盖在信息弹窗之上：焦点交给它，不要在背后的弹窗里循环
+  if (document.querySelector('.media-overlay')) return
+  const focusables = [...overlay.querySelectorAll<HTMLElement>('button, input, [tabindex]:not([tabindex="-1"])')]
+    .filter((n) => !n.hasAttribute('hidden') && n.offsetParent !== null)
+  if (!focusables.length) return
+  const first = focusables[0]
+  const last = focusables[focusables.length - 1]
+  if (e.shiftKey && document.activeElement === first) {
+    e.preventDefault()
+    last.focus()
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault()
+    first.focus()
+  }
+}
+
+function setupInfoFocusTrap() {
+  document.addEventListener('keydown', trapInfoFocus)
+  return () => document.removeEventListener('keydown', trapInfoFocus)
+}
+
+// 文章文件夹里的图片走 /blog-content/<文章路径>/<文件>；
+// 以 / 开头的是 public 资源，原样引用（CMS 不托管 public，加载失败时缩略图会提示）
+function coverUrl(state: EditorState) {
+  const raw = (state.data.image || '').trim()
+  if (!raw) return ''
+  if (/^(?:https?:)?\/\//i.test(raw) || raw.startsWith('data:')) return raw
+  if (raw.startsWith('/')) return raw
+  const rel = raw.replace(/^\.\//, '')
+  const base = state.path.split('/').map(encodeURIComponent).join('/')
+  return '/blog-content/' + base + '/' + rel.split('/').map(encodeURIComponent).join('/')
+}
+
+function syncCover(state: EditorState) {
+  const img = document.querySelector('#cover-img') as HTMLImageElement | null
+  const empty = document.querySelector('#cover-empty') as HTMLElement | null
+  if (!img || !empty) return
+  const src = coverUrl(state)
+  if (!src) {
+    img.hidden = true
+    img.removeAttribute('src')
+    empty.hidden = false
+    empty.textContent = '无封面'
+    return
+  }
+  img.hidden = false
+  empty.hidden = true
+  img.src = src
+  img.onload = () => {
+    img.hidden = false
+    empty.hidden = true
+  }
+  img.onerror = () => {
+    img.hidden = true
+    empty.hidden = false
+    empty.textContent = '无法预览'
+  }
+}
+
+// 预览文档的深浅色：srcdoc 里预置 <html data-theme>（首帧就是对的颜色，不会先白一下），
+// 切换主题时直接 postMessage 给 iframe（打补丁，不重建文档、不重新加载字体与图片）
+function setupPreviewTheme(): () => void {
+  const frame = document.querySelector('#preview-frame') as HTMLIFrameElement | null
+  if (!frame) return () => {}
+  return onThemeChange((theme) => {
+    frame.contentWindow?.postMessage({ type: 'cms-theme', theme }, '*')
+  })
+}
+
+// 把当前主题写进预览文档的 <html>
+function withTheme(doc: string): string {
+  return doc.replace('<html>', `<html data-theme="${currentTheme()}">`)
 }
 
 // 编辑区（textarea）与预览（iframe）按滚动比例双向同步
-// 跨源 iframe 只能通过 postMessage 通信：iframe 内部脚本见 preview.mjs
-function setupScrollSync(): () => void {
+// 跨源 iframe 只能通过 postMessage 通信：iframe 内部脚本见 server/preview-sync.js
+function setupScrollSync(state: EditorState): () => void {
   const textarea = document.querySelector('#md-editor') as HTMLTextAreaElement | null
   const frame = document.querySelector('#preview-frame') as HTMLIFrameElement | null
   if (!textarea || !frame) return () => {}
 
   const textareaMax = () => textarea.scrollHeight - textarea.clientHeight
-  let suppress = false
+  // 两侧各自「最近一次主动滚动」的时间戳：用来识别回声，避免一边滚动时把位置再写回去
+  let editorScrolledAt = 0
+  let previewScrolledAt = 0
+  // 预览最近一次的滚动比例：文档重建（不是增量更新）完成后按它恢复位置
+  let previewRatio = 0
+  let rafId = 0
+  let pendingRatio = -1
+
+  const flush = () => {
+    rafId = 0
+    if (pendingRatio < 0) return
+    frame.contentWindow?.postMessage({ type: 'cms-scroll-to', ratio: pendingRatio }, '*')
+    pendingRatio = -1
+  }
+  // 每帧最多发一条：滚动事件比屏幕刷新更密，逐条 postMessage 会让预览慢半拍
+  const sendToPreview = (ratio: number) => {
+    pendingRatio = ratio
+    if (!rafId) rafId = requestAnimationFrame(flush)
+  }
 
   const onTextareaScroll = () => {
-    if (suppress) return
+    const now = performance.now()
+    // 这次滚动是预览回写触发的：不再回传，否则两边互相回写会打架
+    if (now - previewScrolledAt < 150) return
+    editorScrolledAt = now
     const max = textareaMax()
     if (max <= 0) return
-    frame.contentWindow?.postMessage(
-      { type: 'cms-scroll-to', ratio: textarea.scrollTop / max },
-      '*',
-    )
+    previewRatio = textarea.scrollTop / max
+    sendToPreview(previewRatio)
+  }
+
+  // iframe 的 load 是「这份 srcdoc 真的加载完了」的可靠信号（比 iframe 里发消息更稳）：
+  // 文档就绪后才能把 html 打补丁进去，也才谈得上恢复滚动位置
+  const onFrameLoad = () => {
+    if (!state.previewPending) return
+    state.previewPending = false
+    state.previewReady = true
+    if (previewRatio > 0) sendToPreview(previewRatio)
   }
 
   const onMessage = (e: MessageEvent) => {
     const d = e.data
-    if (!d || d.type !== 'cms-preview-scroll' || typeof d.ratio !== 'number') return
+    if (!d) return
+    // 预览文档解析完就发这条：先恢复一次滚动位置，图片 / 字体晚到还会再对齐一次（load）
+    if (d.type === 'cms-preview-ready') {
+      if (previewRatio > 0) sendToPreview(previewRatio)
+      return
+    }
+    if (d.type !== 'cms-preview-scroll' || typeof d.ratio !== 'number') return
+    previewRatio = d.ratio
+    const now = performance.now()
+    // 编辑器正在驱动预览：忽略回传，不把位置再写回 textarea
+    if (now - editorScrolledAt < 150) return
     const max = textareaMax()
     if (max <= 0) return
-    suppress = true
-    textarea.scrollTop = Math.round(d.ratio * max)
-    // 短暂抑制回环：比例一致后 scroll 事件自然停止
-    setTimeout(() => {
-      suppress = false
-    }, 80)
+    const top = Math.round(d.ratio * max)
+    if (Math.abs(textarea.scrollTop - top) <= 1) return
+    previewScrolledAt = now
+    textarea.scrollTop = top
   }
 
+  frame.addEventListener('load', onFrameLoad)
   textarea.addEventListener('scroll', onTextareaScroll, { passive: true })
   window.addEventListener('message', onMessage)
 
   return () => {
+    if (rafId) cancelAnimationFrame(rafId)
+    frame.removeEventListener('load', onFrameLoad)
     textarea.removeEventListener('scroll', onTextareaScroll)
     window.removeEventListener('message', onMessage)
   }
 }
 
+// ---------------- 预览里的图片拖拽排序 ----------------
+// iframe 只负责手势与视觉顺序，真正的改写在这里：把新顺序写回 Markdown 源码
+function setupImageReorder(state: EditorState): () => void {
+  const onMessage = (e: MessageEvent) => {
+    const data = e.data as { type?: string; gid?: number; order?: number[] } | null
+    if (!data || typeof data.type !== 'string') return
+
+    if (data.type === 'cms-image-drag-start') {
+      state.previewHold = true
+      return
+    }
+    if (data.type === 'cms-image-drag-end') {
+      state.previewHold = false
+      if (state.previewDirty) {
+        state.previewDirty = false
+        schedulePreview(state, true)
+      }
+      return
+    }
+    if (data.type !== 'cms-image-reorder') return
+    if (typeof data.gid !== 'number' || !Array.isArray(data.order)) return
+    applyImageReorder(state, data.gid, data.order)
+  }
+
+  window.addEventListener('message', onMessage)
+  return () => window.removeEventListener('message', onMessage)
+}
+
+function applyImageReorder(state: EditorState, gid: number, order: number[]) {
+  // 预览不是最新正文：区间可能已经错位，宁可放弃也不写坏源码
+  if (state.body !== state.previewBody) {
+    toast('正文刚有改动，等预览刷新后再拖动', 'error')
+    return
+  }
+  const group = state.imageGroups.find((item) => item.gid === gid)
+  if (!group) return
+
+  const patch = reorderImageTokens(state.body, group, order)
+  if (!patch) return
+
+  const md = document.querySelector('#md-editor') as HTMLTextAreaElement | null
+  if (!md) return
+  const next = state.body.slice(0, patch.start) + patch.text + state.body.slice(patch.end)
+  if (next === state.body) return
+
+  writeBodyPatch(md, patch)
+  state.body = md.value
+
+  // 旧正文的渲染还没回来也一并作废（否则会用旧顺序把预览刷回去）
+  state.previewSeq += 1
+  // 乐观同步：元数据跟着更新，可以接着拖第二次
+  state.previewBody = next
+  state.imageGroups = state.imageGroups.map((item) =>
+    item.gid === gid ? { ...item, images: patch.images } : item,
+  )
+  // 拖拽全程不动预览 DOM（避免行高反复变化），所以松手后必须重建一次，
+  // 让新顺序与新行高一次性出现：交给紧跟着的 cms-image-drag-end 立刻渲染
+  state.previewDirty = true
+  markDirty(state)
+}
+
+/**
+ * 把一组图片的新顺序写回 textarea。
+ * 用 execCommand('insertText') 而不是 setRangeText：前者会进原生撤销栈，
+ * 拖完之后按 Ctrl+Z 能一步撤回（setRangeText 在 Chromium 里不会入栈）。
+ * execCommand 需要焦点在那个 textarea 上，所以这里会顺手把焦点交给编辑器，
+ * 并原样恢复滚动位置（不跳版）。
+ */
+function writeBodyPatch(md: HTMLTextAreaElement, patch: { start: number; end: number; text: string }) {
+  const scrollTop = md.scrollTop
+  const selStart = md.selectionStart
+  const selEnd = md.selectionEnd
+  let ok = false
+  try {
+    md.focus({ preventScroll: true })
+    md.setSelectionRange(patch.start, patch.end)
+    ok = document.execCommand('insertText', false, patch.text)
+  } catch {
+    ok = false
+  }
+  if (!ok) {
+    // 老浏览器 / execCommand 被禁用：退化成不可撤销的写法，至少保证内容正确
+    md.setRangeText(patch.text, patch.start, patch.end, 'preserve')
+    md.setSelectionRange(selStart, selEnd)
+  }
+  md.scrollTop = scrollTop
+}
+
 // ---------------- 事件绑定 ----------------
 
-function bindForm(shell: HTMLElement, state: EditorState) {
+function bindForm(state: EditorState) {
   const on = (id: string, evt: string, fn: (e: Event) => void) => {
-    shell.querySelector(`#${id}`)?.addEventListener(evt, fn)
+    document.querySelector(`#${id}`)?.addEventListener(evt, fn)
   }
   const textInputs: [string, (v: string) => void][] = [
-    ['f-title', (v) => { state.data.title = v; markDirty(state) }],
+    ['f-title', (v) => { state.data.title = v; markDirty(state); syncHeader(state) }],
     ['f-pubdate', (v) => { state.data.pubDate = v; markDirty(state) }],
-    ['f-category', (v) => { state.data.category = v; markDirty(state) }],
     ['f-slugid', (v) => { state.data.slugId = v; markDirty(state) }],
-    ['f-image', (v) => { state.data.image = v; markDirty(state) }],
+    ['f-image', (v) => { state.data.image = v; markDirty(state); syncCover(state) }],
     ['f-description', (v) => { state.data.description = v; markDirty(state) }],
+    ['f-password', (v) => { state.data.password = v; markDirty(state) }],
   ]
   for (const [id, fn] of textInputs) {
     on(id, 'input', (e) => fn((e.target as HTMLInputElement).value))
   }
+  on('f-private', 'change', (e) => {
+    setPrivateMode(state, (e.target as HTMLInputElement).checked)
+  })
   on('f-draft', 'change', (e) => {
     state.data.draft = (e.target as HTMLInputElement).checked
     markDirty(state)
+    syncHeader(state)
   })
   on('f-pintop', 'change', (e) => {
     state.data.pinTop = (e.target as HTMLInputElement).checked ? 1 : 0
     markDirty(state)
+    syncHeader(state)
   })
-  const md = shell.querySelector('#md-editor') as HTMLTextAreaElement
+  const md = document.querySelector('#md-editor') as HTMLTextAreaElement
   md.addEventListener('input', () => {
     state.body = md.value
     markDirty(state)
+    updateStats(state)
   })
 }
 
@@ -398,14 +1239,71 @@ function syncForm(state: EditorState) {
   }
   set('f-title', state.data.title)
   set('f-pubdate', state.data.pubDate)
-  set('f-category', state.data.category)
   set('f-slugid', state.data.slugId)
   set('f-image', state.data.image)
   set('f-description', state.data.description)
+  set('f-password', state.data.password || '')
   set('f-draft', state.data.draft)
   set('f-pintop', !!state.data.pinTop)
+  // 分类是自研下拉：走 .value 才会同步它内部的「已采用」值
+  if (infoCategory) infoCategory.value = state.data.category || ''
+  else set('f-category', state.data.category)
+  syncPrivateField(state)
   const md = document.querySelector('#md-editor') as HTMLTextAreaElement | null
   if (md) md.value = state.body
+  syncHeader(state)
+  syncCover(state)
+  updateStats(state)
+}
+
+// 私密文章开关：关掉时密码框灰显不可输入，password 字段也从 frontmatter 里移除
+function syncPrivateField(state: EditorState) {
+  const box = document.querySelector('#f-private') as HTMLInputElement | null
+  const input = document.querySelector('#f-password') as HTMLInputElement | null
+  if (box) box.checked = state.privateOn
+  if (!input) return
+  if (!state.privateOn) input.value = ''
+  input.disabled = !state.privateOn
+  input.placeholder = state.privateOn
+    ? '设置访问密码；填写后正文在构建时加密'
+    : '开启「私密文章」后可设置密码'
+}
+
+function setPrivateMode(state: EditorState, on: boolean) {
+  if (state.privateOn === on) return
+  state.privateOn = on
+  if (on) {
+    // 只有开启私密才创建 password 字段，先放一个空值，保存前必须填上
+    state.data.password = ''
+  } else {
+    delete state.data.password
+  }
+  syncPrivateField(state)
+  markDirty(state)
+  if (on) (document.querySelector('#f-password') as HTMLInputElement | null)?.focus()
+}
+
+// 顶栏左侧：标题、草稿 / 置顶状态、文章路径（配置栏收进弹窗后，这些信息靠顶栏外显）
+function syncHeader(state: EditorState) {
+  const title = document.querySelector('#doc-title')
+  if (title) title.textContent = state.data.title || state.path.split('/').pop() || '未命名'
+  const chip = document.querySelector('#chip-status') as HTMLElement | null
+  if (chip) {
+    chip.textContent = state.data.draft ? '草稿' : '已发布'
+    chip.classList.toggle('is-draft', !!state.data.draft)
+    chip.classList.toggle('is-live', !state.data.draft)
+  }
+  const pin = document.querySelector('#chip-pin') as HTMLElement | null
+  if (pin) pin.hidden = !state.data.pinTop
+  const path = document.querySelector('#doc-path')
+  if (path) path.textContent = state.path
+}
+
+function updateStats(state: EditorState) {
+  const count = document.querySelector('#stat-count')
+  if (count) count.textContent = `${state.body.length} 字符`
+  const lines = document.querySelector('#stat-lines')
+  if (lines) lines.textContent = `${state.body ? state.body.split('\n').length : 0} 行 · Markdown`
 }
 
 // ---------------- 语言版本切换 ----------------
@@ -431,7 +1329,9 @@ function switchLang(state: EditorState, lang: string) {
   state.lang = lang
   const file = state.detail.files[lang]
   state.data = file ? { ...file.data } : emptyData(state.path)
-  state.body = file ? file.content : ''
+  state.body = file ? normalizeBody(file.content) : ''
+  // 私密开关跟着语言版本的 frontmatter 走
+  state.privateOn = !!state.data.password
   state.snapshot = makeSnapshot(state)
   state.dirty = false
   const badge = document.querySelector('#dirty-badge') as HTMLElement | null
@@ -462,37 +1362,68 @@ async function renderPreview(state: EditorState) {
   const frame = document.querySelector('#preview-frame') as HTMLIFrameElement | null
   const status = document.querySelector('#preview-status') as HTMLElement | null
   if (!frame) return
+  // 预览里正在拖图：重建文档会把拖动打断，拖完再补
+  if (state.previewHold) {
+    state.previewDirty = true
+    return
+  }
   const seq = ++state.previewSeq
   if (status) status.textContent = '渲染中…'
+  // 固化本次渲染用的正文：拖拽排序的字符区间就是相对它算的
+  const body = state.body
   try {
-    const doc = await api.preview({ data: state.data, body: state.body, base: state.path, lang: state.lang })
+    const res = await api.preview({ data: state.data, body, base: state.path, lang: state.lang })
     if (seq !== state.previewSeq) return
-    frame.srcdoc = doc
+    if (state.previewHold) {
+      state.previewDirty = true
+      return
+    }
+    state.imageGroups = res.imageGroups
+    state.previewBody = body
+    paintPreview(state, frame, res)
     if (status) status.textContent = '✓ 已更新'
   } catch (e) {
     if (seq !== state.previewSeq) return
     if (status) status.textContent = '✗ 渲染失败'
+    // 错误页是临时文档：下一次渲染必须重建，不能在它上面打补丁
+    state.previewStyle = ''
+    state.previewReady = false
+    state.previewPending = true
     frame.srcdoc =
-      `<html><body style="font-family:system-ui;padding:24px;color:#dc2626">` +
+      `<html data-theme="${currentTheme()}"><body style="font-family:system-ui;padding:24px;color:#dc2626;background:${
+        currentTheme() === 'dark' ? '#101214' : '#ffffff'
+      }">` +
       escapeHtml((e as Error).message) +
       '</body></html>'
   }
 }
 
-function togglePreview() {
-  const main = document.querySelector('#editor-main')
-  main?.classList.toggle('no-preview')
+/**
+ * 把渲染结果交给预览。
+ * - 文档外壳（样式 / 字体）没变、iframe 也准备好了 → 只把正文 HTML postMessage 进去，
+ *   由预览脚本打补丁（不重建文档：不闪、字体与图片不重新加载、滚动位置不动）；
+ * - 首次加载 / 博客 CSS 改过 / 上一次是错误页 → 重写 srcdoc 重建整篇文档。
+ */
+function paintPreview(state: EditorState, frame: HTMLIFrameElement, res: PreviewResult) {
+  if (state.previewReady && state.previewStyle === res.style) {
+    frame.contentWindow?.postMessage({ type: 'cms-render', html: res.html }, '*')
+    return
+  }
+  state.previewStyle = res.style
+  state.previewReady = false
+  state.previewPending = true
+  frame.srcdoc = withTheme(res.doc)
 }
 
 // ---------------- 保存 / 自动保存 / 删除 / 上传 ----------------
 
-// 自动保存：只在「有改动」且「没有保存在进行」时写盘，一分钟后自然重试
+// 自动保存：只在「有改动」且「没有保存在进行」时写盘
 async function autoSave(state: EditorState) {
   if (!state.dirty || state.saving) return
   await doSave(state, { auto: true })
 }
 
-// 自动保存的提示：顶栏显示最近一次保存时间，不弹 toast（每分钟弹一次太吵）
+// 自动保存的提示：顶栏显示最近一次保存时间，不弹 toast
 function showAutosaveHint() {
   const hint = document.querySelector('#autosave-hint') as HTMLElement | null
   if (!hint) return
@@ -502,13 +1433,21 @@ function showAutosaveHint() {
   hint.hidden = false
 }
 
-async function doSave(state: EditorState, opts: { auto?: boolean } = {}) {
-  if (state.saving) return
+async function doSave(state: EditorState, opts: { auto?: boolean } = {}): Promise<boolean> {
+  if (state.saving) return false
+  // 私密文章必须有密码：没有 password 时构建期不会加密，私密开关会静默失效
+  if (state.privateOn && !String(state.data.password || '').trim()) {
+    if (!opts.auto) {
+      toast('私密文章需要填写访问密码', 'error')
+      openInfo(state)
+      ;(document.querySelector('#f-password') as HTMLInputElement | null)?.focus()
+    }
+    return false
+  }
   state.saving = true
   const btn = document.querySelector('#btn-save') as HTMLButtonElement | null
   if (btn) btn.disabled = true
-  // 先固化本次要写盘的内容：请求期间用户还能继续输入，
-  // 快照按「已发出的那一份」算，这些新输入才不会被误标成已保存
+  // 先固化本次要写盘的内容：快照按已发出的那一份算，请求期间的新输入才不会被误标成已保存
   const payload = { data: { ...state.data }, body: state.body }
   const sent = JSON.stringify(payload)
   const before = state.path
@@ -516,26 +1455,28 @@ async function doSave(state: EditorState, opts: { auto?: boolean } = {}) {
     const res = await api.save(before, state.lang, payload)
     state.path = res.path
     // 更新本语言版本的本地副本：切走再切回来才会读到刚保存的内容
-    // （否则读到的是打开页面时的旧内容，再被自动保存写回去）
     state.detail.files[state.lang] = { content: payload.body, data: payload.data }
     state.snapshot = sent
     state.dirty = makeSnapshot(state) !== state.snapshot
     const badge = document.querySelector('#dirty-badge') as HTMLElement | null
     if (badge) badge.hidden = !state.dirty
+    // slugId 改名会把文件夹挪走：顶栏的路径跟着更新
+    if (res.path !== before) syncHeader(state)
     if (opts.auto) {
-      // 自动保存不重建界面（navigate 会重建编辑器、丢掉光标与撤销栈），
-      // 只有真的移动过文件夹时才把地址栏静默对齐到新路径
+      // 自动保存不重建界面（navigate 会重建编辑器、丢掉光标与撤销栈），仅在真的移动过文件夹时静默对齐地址栏
       if (res.path !== before) history.replaceState(null, '', `#/edit/${encodePath(res.path)}`)
       showAutosaveHint()
-      return
+      return true
     }
     toast('已保存')
     const current = decodeURIComponent(location.hash.replace(/^#\/edit\//, ''))
     if (res.path !== current) {
       navigate(`#/edit/${encodePath(res.path)}`)
     }
+    return true
   } catch (e) {
     toast((e as Error).message, 'error')
+    return false
   } finally {
     state.saving = false
     if (btn) btn.disabled = false
@@ -555,8 +1496,7 @@ async function doDelete(state: EditorState) {
   }
 }
 
-// 打开博客中当前文章（新标签页）；博客地址默认 http://localhost:4321，
-// 可用 localStorage 键 cms-blog-base 覆盖（例如博客端口不同时）
+// 打开博客中当前文章（新标签页）；博客地址可用 localStorage 键 cms-blog-base 覆盖
 function blogOrigin(): string {
   try {
     return localStorage.getItem('cms-blog-base') || 'http://localhost:4321'
@@ -565,9 +1505,29 @@ function blogOrigin(): string {
   }
 }
 
-function openInBlog(state: EditorState) {
-  const url = `${blogOrigin()}/blog/${encodePath(state.path)}`
-  window.open(url, '_blank', 'noopener')
+// 博客 dev 没起来时点「在博客中打开」只会得到空白页，所以先探一下：跨源读不到响应，
+// no-cors 下请求能完成就说明服务在跑。探 `/@vite/client`（Vite 自己的模块，不经过 Astro
+// 路由，不会触发 catch-all 路由的警告与内容集合渲染；换成别的服务器也只是 404，同样算通）。
+async function blogReachable(origin: string): Promise<boolean> {
+  try {
+    await fetch(`${origin}/@vite/client`, {
+      mode: 'no-cors',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(1200),
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function openInBlog(state: EditorState) {
+  const origin = blogOrigin()
+  if (!(await blogReachable(origin))) {
+    toast('博客 dev 还没就绪：pnpm cms 会自动拉起，稍等几秒再点', 'error')
+    return
+  }
+  window.open(`${origin}/blog/${encodePath(state.path)}`, '_blank', 'noopener')
 }
 
 // 用系统默认的文件管理器打开当前文章所在文件夹（服务端调用 explorer / open / xdg-open）
@@ -596,4 +1556,69 @@ function pickFile(state: EditorState) {
     }
   })
   input.click()
+}
+
+// 从媒体库插入正文图片：可一次选多张，按点选顺序写入；选中了文字且只选一张时当作 alt
+function pickMedia(root: HTMLElement, state: EditorState) {
+  const md = document.querySelector('#md-editor') as HTMLTextAreaElement | null
+  if (!md) return
+  const selected = md.value.slice(md.selectionStart, md.selectionEnd).trim()
+  openMediaPicker({
+    root,
+    articleDir: state.path,
+    title: '从媒体库插入图片',
+    multiple: true,
+    onPick: (picked) => {
+      const blocks = picked.map(({ item, ref }) => {
+        const alt = picked.length === 1 && selected
+          ? selected
+          : item.altName || stripExt(item.name)
+        return `![${alt}](${ref})`
+      })
+      // 多张之间空一行：源码更好读，博客的拼图插件仍会把连续的图片块合并
+      insertMarkdown(md, blocks.join('\n\n'))
+    },
+  })
+}
+
+// 从 media 库插入视频：只列 public 下的视频，片段默认 muted loop playsinline controls
+function pickVideo(root: HTMLElement, state: EditorState) {
+  const md = document.querySelector('#md-editor') as HTMLTextAreaElement | null
+  if (!md) return
+  openMediaPicker({
+    root,
+    articleDir: state.path,
+    title: '从媒体库插入视频',
+    multiple: true,
+    scopes: ['public'],
+    kinds: ['video'],
+    onPick: (picked) => {
+      const blocks = picked.map(({ item, scope }) => videoEmbed(item, scope, state.path))
+      insertMarkdown(md, blocks.join('\n\n'))
+    },
+  })
+}
+
+// 从媒体库选择封面：只回填 frontmatter 的 image 字段
+function pickCover(root: HTMLElement, state: EditorState) {
+  openMediaPicker({
+    root,
+    articleDir: state.path,
+    title: '选择封面图',
+    multiple: false,
+    onPick: (picked) => {
+      const first = picked[0]
+      if (!first) return
+      state.data.image = first.ref
+      syncForm(state)
+      markDirty(state)
+      toast(`已选择封面 ${first.item.name}，记得保存`)
+    },
+  })
+}
+
+function insertMarkdown(md: HTMLTextAreaElement, text: string) {
+  md.setRangeText(text, md.selectionStart, md.selectionEnd, 'end')
+  md.focus()
+  md.dispatchEvent(new Event('input', { bubbles: true }))
 }

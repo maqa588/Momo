@@ -1,7 +1,5 @@
 packages:
   - cms
-overrides:
-  fast-xml-parser: "5.8.0"
 allowBuilds:
   esbuild: true
   sharp: true

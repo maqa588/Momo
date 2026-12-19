@@ -1,10 +1,26 @@
 import type {
   ArticleDetail,
   ArticleSummary,
+  BatchUpdateResult,
   ConfigDoc,
   ConfigValues,
   FrontmatterData,
+  ImageBedInput,
+  ImageBedStatus,
+  ImageBedUpload,
+  MediaEstimate,
+  MediaList,
+  MediaMoveResult,
+  MediaOrder,
+  MediaRefs,
+  MediaScope,
+  MediaUnused,
+  MediaUploadResult,
   MetaInfo,
+  MemoList,
+  MemoStatus,
+  MemoUploadResult,
+  PreviewResult,
   Stats,
 } from './types'
 
@@ -36,7 +52,7 @@ export const api = {
     return req<ArticleDetail>(`/api/articles/${encodePath(path)}`)
   },
 
-  create(body: { path: string; lang: string }) {
+  create(body: { path: string; lang: string; title?: string; category?: string }) {
     return req<{ path: string }>('/api/articles', { method: 'POST', body: JSON.stringify(body) })
   },
 
@@ -51,8 +67,15 @@ export const api = {
     return req<{ ok: boolean }>(`/api/articles/${encodePath(path)}`, { method: 'DELETE' })
   },
 
-  // 实时预览：返回完整 HTML 文档字符串（用于 iframe srcdoc）
-  async preview(body: { data: FrontmatterData; body: string; base: string; lang?: string }) {
+  // 实时预览：返回完整文档（首次加载 / 重建 srcdoc）、正文 HTML（增量更新用）、
+  // 外壳指纹（样式变了才重建）与图片分组元数据（拖拽排序回写用）
+  async preview(body: {
+    data: Record<string, unknown>
+    body: string
+    base: string
+    lang?: string
+    scope?: 'memos'
+  }) {
     const res = await fetch('/api/preview', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -62,7 +85,7 @@ export const api = {
       const data = await res.json().catch(() => ({}))
       throw new Error((data as { error?: string }).error || '预览失败')
     }
-    return res.text()
+    return (await res.json()) as PreviewResult
   },
 
   upload(file: File, path: string) {
@@ -85,8 +108,12 @@ export const api = {
     return req<ConfigDoc>('/api/config')
   },
 
-  saveConfig(values: ConfigValues) {
-    return req<ConfigDoc>('/api/config', { method: 'PUT', body: JSON.stringify({ values }) })
+  // removedFriendLinks：本次删掉的友链在原文数组里的下标，服务端据此把这些项整段注释保留在文件里
+  saveConfig(values: ConfigValues, removedFriendLinks: number[] = []) {
+    return req<ConfigDoc>('/api/config', {
+      method: 'PUT',
+      body: JSON.stringify({ values, removedFriendLinks }),
+    })
   },
 
   // 用系统默认的文件管理器打开文章文件夹
@@ -95,5 +122,139 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ path }),
     })
+  },
+
+  // ---- 媒体库 ----
+  mediaList(params: { scope: MediaScope; q?: string; order?: MediaOrder }) {
+    const sp = new URLSearchParams({ scope: params.scope })
+    if (params.q) sp.set('q', params.q)
+    if (params.order) sp.set('order', params.order)
+    return req<MediaList>(`/api/media?${sp.toString()}`)
+  },
+
+  mediaUpload(file: File, scope: MediaScope, dir: string, quality = 82) {
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('scope', scope)
+    fd.append('dir', dir)
+    fd.append('quality', String(quality))
+    return req<MediaUploadResult>('/api/media/upload', { method: 'POST', body: fd })
+  },
+
+  // 只预估压缩后大小（与上传走同一套 sharp 参数），不写盘
+  mediaEstimate(file: File, quality: number) {
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('quality', String(quality))
+    return req<MediaEstimate>('/api/media/estimate', { method: 'POST', body: fd })
+  },
+
+  mediaRemove(scope: MediaScope, path: string) {
+    const sp = new URLSearchParams({ scope, path })
+    return req<{ ok: boolean; path: string }>(`/api/media?${sp.toString()}`, { method: 'DELETE' })
+  },
+
+  mediaRename(scope: MediaScope, path: string, name: string) {
+    return req<MediaUploadResult>('/api/media', {
+      method: 'PATCH',
+      body: JSON.stringify({ scope, path, name }),
+    })
+  },
+
+  // 原路径替换图片内容（保持引用不变）
+  mediaReplace(scope: MediaScope, path: string, file: File) {
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('scope', scope)
+    fd.append('path', path)
+    return req<MediaUploadResult>('/api/media/replace', { method: 'POST', body: fd })
+  },
+
+  // 移动到其他博客目录 / public 目录（不会自动改写文章引用）
+  mediaMove(body: { scope: MediaScope; path: string; targetScope: MediaScope; targetDir: string }) {
+    return req<MediaMoveResult>('/api/media/move', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  },
+
+  mediaRefs(scope: MediaScope, path: string) {
+    const sp = new URLSearchParams({ scope, path })
+    return req<MediaRefs>(`/api/media/refs?${sp.toString()}`)
+  },
+
+  mediaUnused(scope: MediaScope) {
+    return req<MediaUnused>(`/api/media/unused?scope=${encodeURIComponent(scope)}`)
+  },
+
+  // ---- 图床（第三方 / 自部署）----
+  mediaHostGet() {
+    return req<ImageBedStatus>('/api/media/host')
+  },
+
+  // 密钥字段留空表示保持原值
+  mediaHostSave(body: ImageBedInput) {
+    return req<ImageBedStatus>('/api/media/host', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    })
+  },
+
+  // 与本地图片共用质量滑杆：服务端先压缩再上传
+  mediaHostUpload(file: File, quality = 82) {
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('quality', String(quality))
+    return req<ImageBedUpload>('/api/media/host/upload', { method: 'POST', body: fd })
+  },
+
+  // ---- 批量操作 ----
+  batchUpdate(paths: string[], action: string, value?: string) {
+    return req<BatchUpdateResult>('/api/batch/update', {
+      method: 'POST',
+      body: JSON.stringify({ paths, action, value }),
+    })
+  },
+
+  batchExportUrl(paths: string[]) {
+    return `/api/batch/export?paths=${paths.map(encodeURIComponent).join(',')}`
+  },
+
+  // ---- 碎碎念 ----
+  memoStatus() {
+    return req<MemoStatus>('/api/memos/status')
+  },
+
+  memos() {
+    return req<MemoList>('/api/memos')
+  },
+
+  createMemo(body: { date: string; content: string }) {
+    return req<{ file: string }>('/api/memos', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  },
+
+  saveMemo(file: string, body: { date: string; content: string }) {
+    // 文件名放在请求体里：以 .md 结尾的 URL 会被 Vite dev server 当静态模块截走
+    return req<{ file: string }>('/api/memos', {
+      method: 'PUT',
+      body: JSON.stringify({ file, ...body }),
+    })
+  },
+
+  removeMemo(file: string) {
+    // 同上：文件名放在请求体里，避免 .md 出现在 URL 中被 Vite 当静态模块截走
+    return req<{ ok: boolean }>('/api/memos/delete', {
+      method: 'POST',
+      body: JSON.stringify({ file }),
+    })
+  },
+
+  uploadMemo(file: File) {
+    const fd = new FormData()
+    fd.append('file', file)
+    return req<MemoUploadResult>('/api/memos/upload', { method: 'POST', body: fd })
   },
 }

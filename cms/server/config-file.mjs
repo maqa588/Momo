@@ -1,13 +1,7 @@
-// config-file.mjs — 博客站点配置（src/config.ts）的读取与写回
-//
-// 可视化编辑有两个矛盾点：既要能读到当前配置的值，又不能在保存时把文件里的
-// 注释、排版和字段顺序全部冲掉（config.ts 是用户需要手工维护的文件）。
-// 这里的做法：
-//   1. 用一套极小的扫描器直接读源码里的对象字面量（不引入任何解析器依赖，
-//      cms/server 由 Node 原生加载，保持零依赖）；
-//   2. 保存时先与当前值做 diff，只替换「真正改动」的那几个值 / 键，
-//      文件其余字节原样保留，注释自然跟着留在原地；
-//   3. 写回后重新解析校验一遍，任何不一致都放弃写入并报错，不会写坏文件。
+// config-file.mjs — 博客站点配置（src/config.ts）的读取与写回。
+// 保存时只替换真正改动的值 / 键，注释、排版与字段顺序原样保留（做法：内置极简扫描器读对象
+// 字面量，零依赖；写回后重新解析校验，任何不一致都放弃写入）。
+// 友链删除是特例：不删原文，而是把那一项整段注释掉（见 commentOutArrayItems）。
 import { readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 
@@ -48,7 +42,7 @@ function skipString(src, i) {
   return i
 }
 
-// 跳过注释，返回结束后的下标；不在注释处则原样返回
+// 跳过注释，返回结束后的下标（不在注释处时原样返回）
 function skipComment(src, i) {
   if (src[i] === '/' && src[i + 1] === '/') {
     const nl = src.indexOf('\n', i)
@@ -61,7 +55,6 @@ function skipComment(src, i) {
   return i
 }
 
-// 跳过空白与注释
 function skipTrivia(src, i) {
   for (;;) {
     const ch = src[i]
@@ -138,8 +131,7 @@ function findExportValue(src, name) {
   return skipTrivia(src, i + 1)
 }
 
-// 值区间的结束下标：遇到同层的 , } ] 即结束。
-// 注意：行尾注释不属于值的一部分，替换时必须留在原地，因此 end 只推进到值本身之后。
+// 值区间的结束下标：遇到同层的 , } ] 即结束；行尾注释不属于值，必须原地保留
 function findValueEnd(src, start) {
   let i = start
   let end = start
@@ -181,8 +173,7 @@ function readKey(src, i, limit) {
   return { key: src.slice(i, j), after: j }
 }
 
-// 遍历对象 / 数组字面量的顶层成员，返回 [{ key, start, end }]
-// 对象成员：key 为字段名；数组元素：key 为 null（展开元素也视为 null）
+// 遍历对象 / 数组字面量的顶层成员，返回 [{ key, start, end }]；数组元素的 key 为 null
 function iterateMembers(src, start) {
   const close = matchDelim(src, start)
   if (close < 0) return []
@@ -343,14 +334,13 @@ export function serializeValue(value, indent = '', unit = '    ', prefer) {
   return 'null'
 }
 
-// 取某一行开头的缩进
 function lineIndent(src, index) {
   const lineStart = src.lastIndexOf('\n', index) + 1
   return /^[ \t]*/.exec(src.slice(lineStart, index))[0]
 }
 
-// 在对象字面量末尾插入一个新成员（用于「文件里还没有这个字段」的情况）
-// 返回一组插入编辑（可能有两条：逗号 + 新成员，以便行尾注释留在原处）
+// 在对象字面量末尾插入新成员（用于「文件里还没有这个字段」的情况），
+// 返回一组插入编辑：可能两条（逗号 + 新成员），以便行尾注释留在原处
 function insertMember(src, objStart, key, value) {
   const close = matchDelim(src, objStart)
   if (close < 0) return null
@@ -371,7 +361,13 @@ function insertMember(src, objStart, key, value) {
   const memberText = `\n${indent}${serializeKey(key)}: ${serializeValue(value, indent)}`
 
   if (at === last.end) {
-    return [{ start: at, end: at, text: (hasComma ? '' : ',') + memberText }]
+    // 已有逗号时必须插在逗号之后：插在值后面会得到 `"local"\n options: {...},`，
+    // 两个成员之间少了分隔符（配置写回校验会拒绝，但这里应该直接写对）
+    if (hasComma) {
+      const comma = last.end + tail.indexOf(',') + 1
+      return [{ start: comma, end: comma, text: memberText }]
+    }
+    return [{ start: at, end: at, text: ',' + memberText }]
   }
   const edits = [{ start: at, end: at, text: memberText }]
   if (!hasComma) edits.push({ start: last.end, end: last.end, text: ',' })
@@ -382,6 +378,67 @@ function insertMember(src, objStart, key, value) {
 function nestValue(rest, value) {
   let out = value
   for (let i = rest.length - 1; i >= 0; i--) out = { [rest[i]]: out }
+  return out
+}
+
+// ---------------- 友链删除：注释保留 ----------------
+
+// 判断一个数组元素能不能整行注释：它得独占若干整行——行首只有缩进，
+// 行尾只有逗号 / 行尾注释。满足时返回「行首 -> 行尾换行」的整块注释编辑，否则返回 null。
+function commentOutSpan(src, start, end) {
+  const lineStart = src.lastIndexOf('\n', start) + 1
+  if (/[^ \t]/.test(src.slice(lineStart, start))) return null
+  const nl = src.indexOf('\n', end)
+  const lineEnd = nl < 0 ? src.length : nl
+  if (!/^[ \t]*,?[ \t]*(\/\/.*)?$/.test(src.slice(end, lineEnd))) return null
+
+  const blockEnd = nl < 0 ? src.length : nl + 1
+  // 逐行在「第一个非空白字符」前加 `// `（相对缩进原样保留）：
+  // 编辑器里对这几行按一次「切换行注释」就能一字不差地恢复。
+  const text = src
+    .slice(lineStart, blockEnd)
+    .split('\n')
+    .map((line) => (/^[ \t]*$/.test(line) ? line : line.replace(/^([ \t]*)/, '$1// ')))
+    .join('\n')
+  return { start: lineStart, end: blockEnd, text }
+}
+
+// 下标规范化：只接受非负整数（数字或数字字符串），重复的只留一份，非法值直接报错
+function normalizeIndices(indices) {
+  if (indices === undefined || indices === null) return []
+  if (!Array.isArray(indices)) throw new Error('友链下标必须是数组')
+  const out = []
+  for (const raw of indices) {
+    const index = Number(raw)
+    if (!Number.isInteger(index) || index < 0) throw new Error(`无效的友链下标：${raw}`)
+    if (!out.includes(index)) out.push(index)
+  }
+  return out.sort((a, b) => a - b)
+}
+
+// 把数组里的若干元素整段注释掉（而不是删除），indices 是「按原文解析出来的下标」。
+// 全部下标都在原文坐标上定位后再从后往前替换，一次删多项也不会错位。
+export function commentOutArrayItems(source, arrayPath, indices) {
+  const parent = locatePath(source, arrayPath)
+  if (!parent || source[parent.start] !== '[') {
+    throw new Error(`无法定位配置数组: ${arrayPath.join('.')}`)
+  }
+  const members = iterateMembers(source, parent.start)
+  const label = arrayPath.join('.')
+  const edits = []
+  for (const index of normalizeIndices(indices)) {
+    const member = members[index]
+    if (!member) throw new Error(`无法定位数组元素: ${label}[${index}]`)
+    const edit = commentOutSpan(source, member.start, member.end)
+    if (!edit) {
+      throw new Error(`数组元素 ${label}[${index}] 不是独占整行的写法，无法整行注释（请手工删除）`)
+    }
+    edits.push(edit)
+  }
+  let out = source
+  for (const edit of [...edits].sort((a, b) => b.start - a.start)) {
+    out = out.slice(0, edit.start) + edit.text + out.slice(edit.end)
+  }
   return out
 }
 
@@ -408,8 +465,7 @@ function deepEqual(a, b) {
 }
 
 // 只保留真正变化的叶子；未涉及的字节不会被改写。
-// 数组：长度不变时逐项比较（保住元素里的注释）；仅在末尾追加 / 删除元素，
-// 避免整段重写把数组内部的注释冲掉。
+// 数组只在末尾追加 / 删除元素，避免整段重写把元素里的注释冲掉。
 function diffValues(prev, next, path, ops) {
   if (Array.isArray(prev) && Array.isArray(next)) {
     const common = Math.min(prev.length, next.length)
@@ -465,25 +521,35 @@ function appendItems(src, arrStart, items) {
   const nl = src.indexOf('\n', last.end)
   const lineEnd = nl < 0 ? src.length : nl
   const tail = src.slice(last.end, lineEnd)
-  const hasComment = /^[ \t]*\/\//.test(tail)
-  const hasComma = /^[ \t]*,/.test(tail)
   const indent = lineIndent(src, last.start) || base + '    '
 
   // 追加的都是原始值（如 supportedLanguages 的新语种）时保持单行
   if (shortInline) {
-    return [{ start: last.end, end: last.end, text: (hasComma ? '' : ',') + ` ${inline}` }]
+    // 单行数组：值后面紧跟 `]`（可能还有个逗号），补在逗号之后 / 值之后
+    const comma = /^[ \t]*,/.exec(tail)
+    const at = comma ? last.end + comma[0].length : last.end
+    return [{ start: at, end: at, text: (comma ? '' : ',') + ` ${inline}` }]
   }
+
+  // 最后一项之后只允许「逗号 / 行尾注释」；同一行还有别的元素时不支持（宁可报错也不插错位置）
+  // ⚠️ 有逗号时必须插在逗号之后，插在值后面会得到 `},` 紧跟着下一个 `{`（少一个分隔符）
+  const shape = /^([ \t]*,)?([ \t]*\/\/[^\n]*)?[ \t]*$/.exec(tail)
+  if (!shape) throw new Error('配置数组的最后一项不是独占整行的写法，无法追加元素')
+  const hasComma = Boolean(shape[1])
+  const hasLineComment = Boolean(shape[2])
 
   const memberText = items
     .map((v) => `\n${indent}${serializeValue(v, indent)}`)
     .join(',')
 
-  if (hasComment) {
+  // 行尾注释跟着上一项：新元素统一插在这一行之后；没有逗号时单独补一个（不能补在注释里）
+  if (hasLineComment) {
     const edits = [{ start: lineEnd, end: lineEnd, text: memberText }]
     if (!hasComma) edits.push({ start: last.end, end: last.end, text: ',' })
     return edits
   }
-  return [{ start: last.end, end: last.end, text: (hasComma ? '' : ',') + memberText }]
+  if (hasComma) return [{ start: lineEnd, end: lineEnd, text: memberText }]
+  return [{ start: last.end, end: last.end, text: ',' + memberText }]
 }
 
 // 删除数组元素：连同它前面的分隔符一起删掉，不会碰到相邻元素的注释
@@ -548,7 +614,7 @@ export function applyOps(source, ops) {
   }
 
   // 从后往前替换，避免前面的改动导致后面的下标位移；
-  // 正常情况下 diff 产生的区间互不重叠，出现重叠说明定位异常，直接放弃写入
+  // 出现重叠说明定位异常，直接放弃写入
   edits.sort((a, b) => a.start - b.start || a.end - b.end)
   for (let i = 1; i < edits.length; i++) {
     if (edits[i].start < edits[i - 1].end) throw new Error('配置改动区间重叠，已放弃写入')
@@ -565,15 +631,33 @@ export async function readConfig() {
   return { path: CONFIG_REL, source, values: parseConfig(source) }
 }
 
-// 用客户端提交的完整配置值写回 config.ts
-// 返回 { path, source, values, changed }；任何异常都不会留下半成品文件
-export async function writeConfig(nextValues) {
+// 用客户端提交的完整配置值写回 config.ts，返回 { path, source, values, changed }；
+// 任何异常都不会留下半成品文件。
+// options.removedFriendLinks：本次删掉的友链在**原文数组里的下标**，这些项不删除而是整段注释掉
+// （保留内容，取消注释即可恢复），注释完再按剩下的值走常规 diff。
+export async function writeConfig(nextValues, options = {}) {
   const before = await readConfig()
-  const ops = []
-  diffValues(before.values, nextValues, [], ops)
-  if (!ops.length) return { ...before, changed: false }
+  const removals = normalizeIndices(options.removedFriendLinks)
 
-  const { source, changedPaths } = applyOps(before.source, ops)
+  let base = before.source
+  let baseValues = before.values
+  if (removals.length) {
+    base = commentOutArrayItems(before.source, ['friendLinkConfig'], removals)
+    baseValues = parseConfig(base)
+    const kept = Array.isArray(baseValues.friendLinkConfig) ? baseValues.friendLinkConfig.length : 0
+    const total = Array.isArray(before.values.friendLinkConfig) ? before.values.friendLinkConfig.length : 0
+    // 注释掉的项必须正好从解析结果里消失，否则说明文件结构与预期不符，直接放弃写入
+    if (kept !== total - removals.length) {
+      throw new Error('友链注释写回校验失败（为安全起见未写入文件）')
+    }
+  }
+
+  const ops = []
+  diffValues(baseValues, nextValues, [], ops)
+  if (!ops.length && base === before.source) return { ...before, changed: false }
+
+  const { source, changedPaths } = applyOps(base, ops)
+  if (removals.length) changedPaths.push(['friendLinkConfig'])
   const values = parseConfig(source)
   // 写回前校验：改动过的路径必须与期望值一致，否则整体放弃
   for (const path of changedPaths) {

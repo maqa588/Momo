@@ -1,15 +1,14 @@
 /**
  * /sitemap.xml —— 站点地图（含分页、文章发布时间与各语言 hreflang 对照）
- *
- * 手写而不是引入 @astrojs/sitemap：URL 由 `getBlogEntrySort` 与分页规则推导，
- * 与页面实际生成的路径严格一致，同时不给模板增加新依赖。
+ * 手写而不引入 @astrojs/sitemap：URL 由页面实际的路径规则推导。
  */
+
 import type { APIContext } from 'astro';
 import { i18n } from 'astro:config/client';
 import { siteConfig } from '@/config';
-import { getBlogEntrySort } from '@utils/contentUtils';
-import { absoluteUrl, bcp47, normalizePath } from '@utils/seo';
-import { getRelativeLocaleUrl } from '@utils/urlUtils';
+import { getBlogEntrySort } from '@utils/content/contentUtils';
+import { absoluteUrl, bcp47, normalizePath } from '@utils/site/seo';
+import { getRelativeLocaleUrl } from '@utils/site/urlUtils';
 
 interface Entry {
   /** 语言无关路径，如 `/`、`/2/`、`/blog/xxx/` */
@@ -63,10 +62,15 @@ export async function GET(_context: APIContext) {
     for (let page = 2; page <= totalPages; page++) push(`/${page}/`);
 
     // 独立页面
-    for (const page of ['/archives/', '/about/', '/friends/']) push(page);
+    const staticPages = ['/archives/', '/about/', '/friends/'];
+    if (siteConfig.memos?.enable === true) staticPages.push('/memos/');
+    for (const page of staticPages) push(page);
 
-    // 文章（404 不在站点地图里）
-    for (const post of posts) push(`/blog/${post.id}/`, isoDate(post.data.pubDate));
+    // 文章（404 不在站点地图里）；私密文章不收录
+    for (const post of posts) {
+      if (post.data.password) continue;
+      push(`/blog/${post.id}/`, isoDate(post.data.pubDate));
+    }
   }
 
   const blocks: string[] = [];

@@ -7,10 +7,20 @@
   import { emojify } from './emoji/render';
   import SilentVerify from './verify/SilentVerify.svelte';
   import i18nit from '../../i18n/translation.ts';
-  import { parseMarkdown, validateMarkdown } from '@utils/markdown';
-  import { fly } from 'svelte/transition';
+  import { parseMarkdown, validateMarkdown } from '@utils/content/markdown';
+  import {
+    validateCommentForm,
+    validateAuthor,
+    validateEmail,
+    validateUrl,
+    validateContent,
+    isContentWithinLimit,
+    type CommentFieldError,
+    type CommentFormValues,
+    type CommentFormFieldErrors,
+  } from '@utils/client/commentValidate';
   import DOMPurify from 'dompurify';
-  import { notify } from '@utils/notify';
+  import { notify } from '@utils/client/notify';
 
   export let postSlug: string;
   export let language: string = 'zh-cn';
@@ -28,6 +38,21 @@
   let limit = 20;
   let hasMore = false;
 
+  // 评论排序：用户在 localStorage 里的记忆优先（momo_comment_sort），没有记忆时用后端设置默认值。
+  // 请求永远带 &sort=，首屏先用记忆/`oldest` 兜底，拿到 meta 后再对齐设置默认值与前台选项。
+  const SORT_STORAGE_KEY = 'momo_comment_sort';
+  const DEFAULT_SORT_ORDER = 'oldest';
+  /** 老后端不认 `comment_sort_options` 时的兜底显示顺序（与历史 UI 一致） */
+  const DEFAULT_SORT_OPTIONS = ['newest', 'oldest'];
+  const storedSortOrder = readStoredSort();
+  let sortOrder = storedSortOrder || DEFAULT_SORT_ORDER;
+  let sortFromStorage = storedSortOrder !== '';
+  let sortSwitchable = false;
+  let sortOptions: string[] = [...DEFAULT_SORT_OPTIONS];
+  let sortSynced = false;
+  // 点赞总开关（meta `comment_likes_enabled === 'true'`，fail-closed），递归传给 CommentItem
+  let likesEnabled = false;
+
   let bloggerBadgeEnabled = false;
   let bloggerBadgeText = '';
   let placeholderName = '';
@@ -42,9 +67,10 @@
   let adminKey = '';
   let isAdminEmail = false;
 
-  // 无感验证（Turnstile 风格）：默认关闭，由后端 verify_enabled 决定是否渲染
+  // 无感验证（Turnstile 风格）：由后端 verify_enabled 决定是否渲染
   let verifyEnabled = false;
   let verifyHoneypot = '';
+  // null = 尚未通过验证（按钮禁用）；'' = 后端已关闭验证，放行；其他 = 有效票据
   let verifyTicket: string | null = null;
   let verifyComponent: SilentVerify;
 
@@ -59,10 +85,7 @@
     isAdminEmail = false;
   }
 
-  /**
-   * 管理员邮箱哈希列表：优先用 `admin_email_hashes` 数组（契约 1.8.0），
-   * 数组缺失/为空时回落到旧的单哈希 `admin_email_hash`，保证旧后端照常工作。
-   */
+  /** 管理员邮箱哈希列表：优先 `admin_email_hashes`，缺失/为空时回落旧字段 `admin_email_hash` */
   function resolveAdminEmailHashes(data: any): string[] {
     const list = data?.admin_email_hashes;
     if (Array.isArray(list)) {
@@ -73,10 +96,7 @@
     return typeof legacy === 'string' && legacy !== '' ? [legacy] : [];
   }
 
-  /**
-   * 表情来源地址列表：优先用 `emoji_cdn_urls` 数组（契约 v3），
-   * 数组缺失/为空时回落到旧的单地址 `emoji_cdn_url`，保证旧后端照常工作。
-   */
+  /** 表情来源地址列表：优先 `emoji_cdn_urls`，缺失/为空时回落旧字段 `emoji_cdn_url` */
   function resolveEmojiCdnUrls(data: any): string[] {
     const list = data?.emoji_cdn_urls;
     if (Array.isArray(list)) {
@@ -95,12 +115,17 @@
   let url = '';
   let content = '';
 
-  // 防止重复提交
+  // 内联校验错误码（空串 = 无错误）；文案统一由 errorText 映射 i18n
+  let fieldErrors: CommentFormFieldErrors = { author: '', email: '', url: '', content: '' };
+  let authorEl: HTMLInputElement | undefined;
+  let emailEl: HTMLInputElement | undefined;
+  let urlEl: HTMLInputElement | undefined;
+
   let submitting = false;
   let contentEl: HTMLTextAreaElement | undefined;
 
-  // 当前正在回复的评论ID
   let replyingToId: number | null = null;
+  // 正在提交回复的评论 ID（由父组件统一管理，供 CommentItem 显示提交中状态）
   let replySubmittingId: number | null = null;
 
   let showPreview = false;
@@ -122,12 +147,10 @@
     return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
   }
 
-  // 本地存储键名
   const STORAGE_KEY = 'comment_user_info';
   const STORAGE_KEY_DRAFT = 'momo_comment_draft';
   let loaded = false;
 
-  // 从本地存储加载用户信息
   function loadUserInfoFromStorage() {
     try {
       const stored = localStorage.getItem(STORAGE_KEY);
@@ -142,17 +165,17 @@
     }
   }
 
-  // 保存用户信息到本地存储
   function saveUserInfoToStorage() {
     try {
-      const userInfo = { author, email, url };
+      // 用户信息统一存 trim 后的值，回填时不会再带出首尾空白
+      const userInfo = { author: author.trim(), email: email.trim(), url: url.trim() };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(userInfo));
     } catch (e) {
       console.warn('Failed to save user info to localStorage:', e);
     }
   }
 
-  /** 清除草稿；浏览器禁用站点存储时忽略异常，不能因此影响输入框清空 */
+  /** 清除草稿：存储被禁用时忽略异常 */
   function clearDraft() {
     try {
       localStorage.removeItem(STORAGE_KEY_DRAFT);
@@ -161,12 +184,13 @@
     }
   }
 
-  // Auto-save user info and content draft on every change
   $: if (loaded) {
-    // 存储被禁用（隐私模式 / 站点数据被屏蔽）时 setItem 会抛错，
-    // 这里必须吞掉，否则异常会中断本次渲染，导致输入框清空等更新不生效
+    // ⚠️ 存储被禁用时 setItem 会抛错，必须吞掉，否则异常会中断本次渲染
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ author, email, url }));
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ author: author.trim(), email: email.trim(), url: url.trim() })
+      );
       if (content) {
         localStorage.setItem(STORAGE_KEY_DRAFT, content);
       } else {
@@ -177,41 +201,160 @@
     }
   }
 
-  // 计算内容字数
-  function getWordCount(text: string): { chars: number; words: number } {
-    const chars = text.length;
-    const words = text.trim() ? text.trim().split(/\s+/).length : 0;
-    return { chars, words };
+  /** 错误码 → 当前语言的提示文案（无错误时为空串） */
+  function errorText(code: CommentFieldError): string {
+    return code ? t(`comments.${code}`) : '';
   }
 
-  // 检查字数是否超出限制
-  function isContentWithinLimit(text: string): boolean {
-    const { chars, words } = getWordCount(text);
-    return chars <= 2000 && words <= 1000;
-  }
+  /** 表单级错误：按 author → email → url → content 取第一个非空错误码（内容输入区下方只渲染这一条） */
+  $: formErrorCode = fieldErrors.author || fieldErrors.email || fieldErrors.url || fieldErrors.content || '';
 
-   /**
-   * 表情是否可用：后端关闭表情（`emoji_enabled = "false"`）或地址列表为空时，
-   * 既不渲染表情按钮，也不水合、不拉取任何地址（`emoji_set` 视为空）。
-   *
-   * 注意这里用普通函数而不是直接读 `$:` 变量：`$:` 是**批量刷新**的，
-   * `loadComments` 里刚赋值就调用 `refreshEmojiHydration()` 时读到的还是旧值。
+  /**
+   * 输入过程中实时提示正文超限：
+   * 提示位置仍是内容输入区下方那唯一一条；其他字段的错误优先于「超限」展示。
    */
+  $: contentOverLimit = !isContentWithinLimit(content);
+  $: shownFormError = formErrorCode || (contentOverLimit ? 'contentTooLong' : '');
+
+  /** 单字段校验器：主表单与回复表单（CommentItem）共用同一套规则 */
+  const FIELD_VALIDATORS: Record<keyof CommentFormValues, (value: unknown) => CommentFieldError> = {
+    author: validateAuthor,
+    email: validateEmail,
+    url: validateUrl,
+    content: validateContent,
+  };
+
+  const FIELD_ELEMENTS: Record<keyof CommentFormValues, () => HTMLElement | undefined> = {
+    author: () => authorEl,
+    email: () => emailEl,
+    url: () => urlEl,
+    content: () => contentEl,
+  };
+
+  /** input 事件：用户开始修正时立刻清掉该字段的错误（不打断输入） */
+  function clearFieldError(field: keyof CommentFormValues) {
+    if (!fieldErrors[field]) return;
+    fieldErrors = { ...fieldErrors, [field]: '' };
+  }
+
+  /** blur 事件：只校验失去焦点的那一个字段 */
+  function validateField(field: keyof CommentFormValues) {
+    const code = FIELD_VALIDATORS[field]({ author, email, url, content }[field]);
+    if (fieldErrors[field] === code) return;
+    fieldErrors = { ...fieldErrors, [field]: code };
+  }
+
+  /** 聚焦第一个非法字段（预览态下没有 textarea，先切回编辑模式） */
+  async function focusInvalidField(field: keyof CommentFormValues) {
+    if (field === 'content' && showPreview) {
+      showPreview = false;
+      await tick();
+    }
+    const el = FIELD_ELEMENTS[field]();
+    if (!el) return;
+    if (typeof el.scrollIntoView === 'function') {
+      try {
+        el.scrollIntoView({ block: 'center' });
+      } catch {
+        /* 某些宿主环境不支持 scrollIntoView，忽略即可 */
+      }
+    }
+    el.focus();
+  }
+
+  /** 提交前校验全部字段：不合法时展示所有内联错误并聚焦第一个非法字段 */
+  async function validateMainForm(): Promise<boolean> {
+    const result = validateCommentForm({ author, email, url, content });
+    fieldErrors = result.errors;
+    if (result.valid) return true;
+    if (result.firstInvalidField) await focusInvalidField(result.firstInvalidField);
+    return false;
+  }
+
+  /** 后端下发的排序值只认 oldest / newest / hottest，其余回落 oldest */
+  function normalizeSortOrder(value: any): string {
+    return value === 'newest' || value === 'hottest' ? value : 'oldest';
+  }
+
+  /**
+   * 解析 meta `comment_sort_options`：按后端下发的顺序（显示顺序）保留合法值并去重。
+   * 字段缺失（旧后端）或没有合法项时回落默认的「最新 | 最早」。
+   */
+  function resolveSortOptions(data: any): string[] {
+    const list = data?.comment_sort_options;
+    if (Array.isArray(list)) {
+      const options: string[] = [];
+      for (const item of list) {
+        if ((item === 'newest' || item === 'oldest' || item === 'hottest') && !options.includes(item)) {
+          options.push(item);
+        }
+      }
+      if (options.length > 0) return options;
+    }
+    return [...DEFAULT_SORT_OPTIONS];
+  }
+
+  /** localStorage 里的排序记忆：只接受三种合法排序，其余视为无记忆 */
+  function readStoredSort(): string {
+    // 构建期预渲染（SSR）没有 localStorage；浏览器里才读取记忆
+    if (typeof localStorage === 'undefined') return '';
+    try {
+      const stored = localStorage.getItem(SORT_STORAGE_KEY);
+      return stored === 'oldest' || stored === 'newest' || stored === 'hottest' ? stored : '';
+    } catch (e) {
+      console.warn('Failed to read comment sort from localStorage:', e);
+      return '';
+    }
+  }
+
+  /** 切换排序后写入 localStorage（存储被禁用时忽略） */
+  function saveSortToStorage(value: string) {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem(SORT_STORAGE_KEY, value);
+    } catch (e) {
+      console.warn('Failed to save comment sort to localStorage:', e);
+    }
+  }
+
+  /** 用户切换排序：重置分页状态、写记忆并重新拉第 1 页（只接受当前前台选项内的值） */
+  async function handleSortChange(next: string) {
+    if (next === sortOrder || !sortOptions.includes(next)) return;
+    sortOrder = next;
+    sortFromStorage = true;
+    saveSortToStorage(next);
+    page = 1;
+    hasMore = false;
+    await loadComments(false, 1);
+  }
+
+  /** 排序按钮文案：三种排序各自对应 i18n 键 */
+  function sortLabel(option: string): string {
+    if (option === 'newest') return t('comments.sortNewest');
+    if (option === 'oldest') return t('comments.sortOldest');
+    return t('comments.sortHottest');
+  }
+
+  $: verifyReady = !verifyEnabled || verifyTicket !== null;
+
+  $: canSubmit =
+    author.trim() !== '' &&
+    email.trim() !== '' &&
+    content.trim() !== '' &&
+    isContentWithinLimit(content) &&
+    verifyReady;
+
+   /** 表情是否可用：后端关闭表情或地址列表为空都算不可用；必须用普通函数读取（`$:` 批量刷新） */
   function emojiUsable(enabled: boolean, cdnUrls: string[]): boolean {
     return enabled && cdnUrls.length > 0;
   }
 
   $: emojiAvailable = emojiUsable(emojiEnabled, emojiCdnUrls);
 
-  /** 短代码 → 图片地址；表情不可用时恒为 null（水合器只做跳过的空操作） */
+  /** 短代码 → 图片地址；表情不可用时为 null */
   $: emojiImages = emojiAvailable ? emojiSet?.images ?? null : null;
 
-
-   /**
-   * 首屏水合（第一层）：**同步、零请求**，只读本地缓存（7 天可用期，键是**整个地址列表**的 JSON）。
-   * 缓存命中时打开页面立刻就是表情；缺失/过期时先保留 `:name:` 文本，
-   * 由 `scheduleEmojiPrefetch()` 在空闲时补齐（见下）。
-   */
+   /** 首屏水合（第一层）：同步、零请求，只读本地缓存（7 天可用期，键为整个地址列表的 JSON） */
   function refreshEmojiHydration() {
     emojiSet = emojiUsable(emojiEnabled, emojiCdnUrls) ? getCachedEmojiSet({ cdnUrls: emojiCdnUrls }) : null;
   }
@@ -235,24 +378,15 @@
     return false;
   }
 
-   /**
-   * 首屏水合（第二层）：缓存缺失/过期时补齐，命中缓存但「到点」时后台校验。
-   *
-   * - 没有可用缓存 + 正文里有短代码 → 空闲时段拉一次（原有预取行为）；
-   * - 有缓存 + 正文里有短代码 + 缓存超过 `EMOJI_REVALIDATE_MS`（6 小时）→ 空闲时段静默校验，
-   *   owo.json 内容变了才替换（`revalidateEmojiSet` 返回新集合时才赋值），没变/失败保持原样；
-   * - 正文里**没有**短代码时什么都不做：纯阅读页仍是零第三方请求，等用户打开面板时再刷新；
-   * - 与面板共用 `loadEmojiSet` / `revalidateEmojiSet` 的模块级缓存与并发去重，不会重复请求。
-   */
+   /** 首屏水合（第二层）：缓存缺失时空闲拉取，命中缓存但到点（6 小时）时静默校验；正文没有短代码时什么都不做。
+    * 与表情面板共用 loadEmojiSet / revalidateEmojiSet 的缓存与并发去重。 */
   function scheduleEmojiPrefetch() {
     if (!emojiUsable(emojiEnabled, emojiCdnUrls)) return;
-    // 正文里没有短代码：不为「正文水合」拉第三方文件（面板打开时会自己刷新）
     if (!commentsUseShortcode(comments)) return;
 
     const key = JSON.stringify(emojiCdnUrls);
     if (emojiRefreshKey === key) return;
 
-    // 有缓存 → 只有到点才校验；没有缓存（含已过 7 天可用期）→ 正常拉一次
     const mode: 'load' | 'revalidate' | null =
       (emojiSet?.images.size ?? 0) > 0
         ? emojiCacheNeedsRevalidation({ cdnUrls: emojiCdnUrls })
@@ -267,7 +401,7 @@
       if (mode === 'load') {
         loadEmojiSet({ cdnUrls: emojiCdnUrls })
           .then((set) => {
-            // 期间用户可能已打开面板：只接受图片不少于当前的结果，避免覆盖更全的集合
+            // 面板可能已打开：只接受图片数不少于当前的结果
             if (set.images.size >= (emojiSet?.images.size ?? 0)) emojiSet = set;
           })
           .catch(() => {
@@ -277,7 +411,7 @@
       }
       revalidateEmojiSet({ cdnUrls: emojiCdnUrls })
         .then((next) => {
-          // null = 内容没变或有来源失败：保持当前界面（缓存里的表情照常显示）
+          // null = 内容没变或部分来源失败：保持当前界面
           if (next) emojiSet = next;
         })
         .catch(() => {
@@ -285,7 +419,7 @@
         });
     };
 
-    // 放到首屏渲染后的空闲时段，避免和评论首屏/LCP 抢带宽
+    // 放到首屏空闲时段，避免和评论首屏 / LCP 抢带宽
     if (typeof window.requestIdleCallback === 'function') {
       window.requestIdleCallback(run, { timeout: 1500 });
     } else {
@@ -304,9 +438,7 @@
     return count;
   }
 
-  /**
-   * 把加载异常翻译成**单一语言**的提示文案。
-   */
+  /** 把加载异常翻译成单一语言的提示文案 */
   function describeLoadError(err: any): string {
     const status = typeof err?.status === 'number' ? err.status : null;
     // 状态码是协议标识（各语言都原样保留），文案部分始终取自当前语言
@@ -314,14 +446,7 @@
     return t('comments.networkError');
   }
 
-  /**
-   * 拉取评论。
-   * @param loadMore 是否为「加载更多」（决定使用 loadingMore 还是 loading 状态）
-   * @param targetPage 目标页码（默认当前页）；成功后才会推进 page，保证失败可重试
-   * @param silent 静默刷新：不切换 loading 状态（列表不会整块被「正在加载评论...」顶掉），
-   *               仅在请求成功后替换列表数据。提交评论后的刷新走这条路径。
-   * @returns 是否成功
-   */
+  /** 拉取评论：成功后推进 page（失败可重试）；silent 时不切换 loading 状态，仅在成功后替换列表 */
   async function loadComments(loadMore = false, targetPage: number = page, silent = false): Promise<boolean> {
     const showLoading = !silent;
     if (loadMore) {
@@ -331,9 +456,9 @@
     }
     try {
       const res = await fetch(
-        `${apiUrl}/api/comments?post_slug=${encodeURIComponent(postSlug)}&nested=true&page=${targetPage}&limit=${limit}`
+        `${apiUrl}/api/comments?post_slug=${encodeURIComponent(postSlug)}&nested=true&page=${targetPage}&limit=${limit}&sort=${sortOrder}`
       );
-      // 只抛出 HTTP 状态，避免与渲染处的「加载失败」文案重复
+      // 只抛出 HTTP 状态，文案交给 describeLoadError
       if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
       const data = await res.json();
       const newComments = data?.data?.comments || [];
@@ -353,19 +478,38 @@
       adminEmailHashes = resolveAdminEmailHashes(data?.data);
       emojiEnabled = data?.data?.emoji_enabled !== 'false';
       emojiCdnUrls = resolveEmojiCdnUrls(data?.data);
+      likesEnabled = data?.data?.comment_likes_enabled === 'true';
+      sortSwitchable = data?.data?.comment_sort_switchable === 'true';
+      // 前台显示哪些排序方式由后端 comment_sort_options 决定（旧后端缺失时回落默认两项）
+      sortOptions = resolveSortOptions(data?.data);
+      // 排序对齐：首屏先用 localStorage 记忆（或 oldest 兜底），拿到 meta 后
+      // 记忆不在当前选项内就改用设置默认值，设置值也不在选项内则取第一项；
+      // 若与本次请求用的排序不同，静默重拉一次第 1 页。
+      if (!sortSynced) {
+        sortSynced = true;
+        const settingsSort = normalizeSortOrder(data?.data?.comment_sort_order);
+        const storedSort = sortFromStorage && sortOptions.includes(sortOrder) ? sortOrder : '';
+        const wantedSort =
+          storedSort || (sortOptions.includes(settingsSort) ? settingsSort : sortOptions[0]);
+        if (wantedSort !== sortOrder) {
+          sortOrder = wantedSort;
+          if (targetPage === 1) {
+            await loadComments(false, 1, true);
+            return true;
+          }
+        }
+      }
       if (!adminCommentKeyConfigured) adminKey = '';
       verifyEnabled = parseBool(data?.data?.verify_enabled);
       verifyHoneypot = data?.data?.verify_honeypot || '';
-      // 成功后必须重置错误态：否则一次失败会让评论区在本次会话内再也不显示
+      // ⚠️ 成功后必须重置错误态，否则一次失败后评论区本次会话内不再显示
       error = '';
       page = targetPage;
       refreshEmojiHydration();
       scheduleEmojiPrefetch();
       return true;
     } catch (err: any) {
-      // 静默刷新失败时保留已渲染的列表与原有错误态，不把界面切成错误页
-      // 错误态只保存**当前语言**的文案：绝不把浏览器抛出的英文原文（Failed to fetch 等）
-      // 拼在中文提示后面，否则会出现中英文混排
+      // 静默刷新失败时保留列表与错误态；文案只取当前语言，不拼浏览器英文原文
       if (!silent) error = describeLoadError(err);
       return false;
     } finally {
@@ -377,50 +521,42 @@
     }
   }
 
-  /** 加载下一页：只有请求成功才推进页码，失败时保持原页码可重试 */
+  /** 加载下一页：只有请求成功才推进页码 */
   async function loadMoreComments() {
     if (loadingMore) return;
     await loadComments(true, page + 1);
   }
 
   async function submitComment(parentId: number | null = null, replyData: any = null) {
-    // 防止重复提交
     if (submitting) return;
-    
-    let submitAuthor, submitEmail, submitUrl, submitContent, submitAdminKey;
-    
-    if (replyData) {
-      // 处理回复评论
-      submitAuthor = replyData.author;
-      submitEmail = replyData.email;
-      submitUrl = replyData.url;
-      submitContent = replyData.content;
-      submitAdminKey = replyData.admin_key;
-    } else {
-      // 处理顶层评论
-      submitAuthor = author;
-      submitEmail = email;
-      submitUrl = url;
-      submitContent = content;
-      submitAdminKey = adminKey;
-    }
 
+    // 主表单：提交前逐字段校验，不合法时展示全部内联错误并聚焦第一个非法字段（不发请求）
+    if (!replyData && !(await validateMainForm())) return;
+    // 校验期间可能有第二次提交进来（校验里有 await），这里再确认一次没在提交中
+    if (submitting) return;
+
+    // 提交 payload 统一用 trim 后的值（回复表单已在自己的表单里做过同一套校验）
+    const submitAuthor = String(replyData ? replyData.author : author).trim();
+    const submitEmail = String(replyData ? replyData.email : email).trim();
+    const submitUrl = String(replyData ? replyData.url : url).trim();
+    const submitContent = String(replyData ? replyData.content : content).trim();
+    const submitAdminKey = replyData ? replyData.admin_key : adminKey;
+
+    // 兜底：回复表单已内联校验，这里只防外部调用绕过表单
     if (!submitAuthor || !submitEmail || !submitContent) {
-      notify(t('comments.fillRequired') || '请填写昵称、邮箱和评论内容');
+      notify(t('comments.fillRequired'));
       return;
     }
 
-    // 检查字数限制
     if (!isContentWithinLimit(submitContent)) {
-      notify(t('comments.contentTooLong') || '评论内容超出限制：不超过2000汉字或1000单词');
+      notify(t('comments.contentTooLong'));
       return;
     }
 
-    // 只有在提交顶层评论时才设置 submitting 状态
+    // 顶层评论用 submitting，回复用 replySubmittingId（由父组件统一管理，避免按钮永久禁用）
     if (!parentId) {
       submitting = true;
     } else {
-      // 回复表单的提交状态由父组件统一管理，避免子组件状态残留导致按钮被永久禁用
       replySubmittingId = parentId;
     }
     
@@ -435,15 +571,16 @@
           url: submitUrl || null,
           content: submitContent,
           parent_id: parentId,
-          post_url: window.location.href, // 添加当前页面的URL
+          post_url: window.location.href,
           post_title: postTitle,
           admin_key: submitAdminKey || undefined,
           verify_ticket: verifyTicket || undefined,
         }),
       });
+      // 响应体解析失败（空响应/非 JSON）时按 HTTP 状态码判断，避免把成功误判为失败
       const data = await res.json().catch(() => null);
 
-      // 人机验证票据失效：重置状态并让验证框重新验证（不清空输入，用户可直接重试）
+      // 验证票据失效：重置状态并让验证框重新验证（不清空输入）
       if (res.status === 403 && (data?.reason === 'VERIFY_REQUIRED' || data?.code === 'VERIFY_REQUIRED')) {
         verifyTicket = null;
         verifyComponent?.retry();
@@ -451,17 +588,15 @@
         return;
       }
 
-      // 只有真正提交成功才清空输入框；失败时保留用户已输入的内容，避免丢失
+      // 只有真正提交成功才清空输入框；失败时保留已输入内容
       const succeeded = res.ok && (data?.code === undefined || data.code === 200);
       if (!succeeded) {
         notify(data?.message || t('comments.submitFailed'));
         return;
       }
 
-      // 重置表单
       if (!replyData) {
         content = '';
-        // 保存用户信息到本地存储
         previewHtml = '';
         markdownWarnings = [];
         showPreview = false;
@@ -476,12 +611,10 @@
         notify(data?.message || t('comments.submitSuccess'));
       }
       
-      // 重新加载评论
       await loadComments(false, 1, true);
     } catch (err) {
-      notify(t('comments.submitFailed') || '提交失败，请稍后再试');
+      notify(t('comments.submitFailed'));
     } finally {
-      // 只有在提交顶层评论时才重置 submitting 状态
       if (!parentId) {
         submitting = false;
       } else if (replySubmittingId === parentId) {
@@ -490,7 +623,7 @@
     }
   }
 
-  /** 把表情插入到输入框光标处（没有输入框时追加到末尾），并保持焦点与光标位置 */
+  /** 在光标处插入表情（没有输入框时追加到末尾），并保持焦点与光标位置 */
   async function insertEmoji(text: string) {
     const el = contentEl;
     if (!el) {
@@ -520,40 +653,48 @@
 </script>
 
 <div class="comment-container mt-4 max-w-3xl mx-auto border-t border-[var(--button-border-color)]" id="comments">
-  <!-- <div class="my-6 border border-[var(--text-color)]/70"></div> -->
-  <!-- 评论输入 -->
-  <div data-aos="fade-up" class="mt-4">
-    <form on:submit|preventDefault={() => submitComment()} class="space-y-4">
+  <div data-reveal="rise" class="mt-4">
+    <!-- novalidate：接管浏览器原生校验气泡，改用内容输入区下方的一条表单级内联错误 -->
+    <form on:submit|preventDefault={() => submitComment()} novalidate class="space-y-4">
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
         <div class="">
           <label for="author" class="block text-sm text-[var(--text-color)] mb-1">{t('comments.name')}<span class="text-red-500">*</span></label>
-          <input id="author" type="text" placeholder={placeholderName || t('comments.required')} bind:value={author}
-            class="rounded w-full text-[var(--text-color)] border border-[var(--button-border-color)]  focus:outline-none focus:border-[var(--link-color)] text-sm p-2" />
+          <input id="author" type="text" placeholder={placeholderName || t('comments.required')} bind:this={authorEl} bind:value={author}
+            on:blur={() => validateField('author')} on:input={() => clearFieldError('author')}
+            aria-invalid={fieldErrors.author ? 'true' : undefined}
+            aria-describedby={fieldErrors.author ? 'comment-form-error' : undefined}
+            class="rounded-[var(--momo-radius-sm)] w-full text-[var(--text-color)] border {fieldErrors.author ? 'border-red-500' : 'border-[var(--button-border-color)]'}  focus:outline-none focus:border-[var(--link-color)] text-sm p-2" />
         </div>
         <div class="">
           <label for="email" class="block text-sm text-[var(--text-color)] mb-1">{t('comments.email')}<span class="text-red-500">*</span></label>
-          <input id="email" type="email" placeholder={placeholderEmail || t('comments.required')} bind:value={email}
-            class="rounded w-full text-[var(--text-color)] border border-[var(--button-border-color)]  focus:outline-none focus:border-[var(--link-color)] text-sm p-2" />
+          <input id="email" type="email" placeholder={placeholderEmail || t('comments.required')} bind:this={emailEl} bind:value={email}
+            on:blur={() => validateField('email')} on:input={() => clearFieldError('email')}
+            aria-invalid={fieldErrors.email ? 'true' : undefined}
+            aria-describedby={fieldErrors.email ? 'comment-form-error' : undefined}
+            class="rounded-[var(--momo-radius-sm)] w-full text-[var(--text-color)] border {fieldErrors.email ? 'border-red-500' : 'border-[var(--button-border-color)]'}  focus:outline-none focus:border-[var(--link-color)] text-sm p-2" />
         </div>
         <div class="">
           <label for="url" class="block text-sm text-[var(--text-color)] mb-1">{t('comments.site')}</label>
-          <input id="url" type="url" placeholder={placeholderUrl || t('comments.optional')} bind:value={url}
-            class="rounded w-full text-[var(--text-color)] border border-[var(--button-border-color)]  focus:outline-none focus:border-[var(--link-color)] text-sm p-2" />
+          <input id="url" type="url" placeholder={placeholderUrl || t('comments.optional')} bind:this={urlEl} bind:value={url}
+            on:blur={() => validateField('url')} on:input={() => clearFieldError('url')}
+            aria-invalid={fieldErrors.url ? 'true' : undefined}
+            aria-describedby={fieldErrors.url ? 'comment-form-error' : undefined}
+            class="rounded-[var(--momo-radius-sm)] w-full text-[var(--text-color)] border {fieldErrors.url ? 'border-red-500' : 'border-[var(--button-border-color)]'}  focus:outline-none focus:border-[var(--link-color)] text-sm p-2" />
         </div>
 
         {#if adminCommentKeyConfigured && isAdminEmail}
           <div>
             <label for="admin-key" class="block text-sm text-[var(--text-color)] mb-1">{t('comments.adminKey')}<span class="text-red-500">*</span></label>
             <input id="admin-key" type="password" placeholder={t('comments.adminKeyPlaceholder')} bind:value={adminKey}
-              class="rounded w-full text-[var(--text-color)] border border-[var(--button-border-color)] focus:outline-none focus:border-[var(--link-color)] text-sm p-2" />
+              class="rounded-[var(--momo-radius-sm)] w-full text-[var(--text-color)] border border-[var(--button-border-color)] focus:outline-none focus:border-[var(--link-color)] text-sm p-2" />
           </div>
         {/if}
       </div>
 
-       <div class="mb-2">
+      <div class="mb-2">
         {#if showPreview}
           <div
-            class="rounded border text-[var(--text-color)] border-[var(--button-border-color)] p-3 min-h-[100px] text-sm leading-relaxed comment-preview"
+            class="rounded-[var(--momo-radius-sm)] border text-[var(--text-color)] border-[var(--button-border-color)] p-3 min-h-[100px] text-sm leading-relaxed comment-preview"
             use:emojify={{ images: emojiImages, html: content }}>
             {#if content.trim() === ''}
               <p>{t('comments.preview') || '预览'}</p>
@@ -570,20 +711,23 @@
           {/if}
         {:else}
           <textarea placeholder={placeholderContent || t('comments.welcome')}
-            class="rounded w-full border text-[var(--text-color)] border-[var(--button-border-color)] focus:outline-none focus:border-[var(--link-color)] text-sm p-3 min-h-[100px]"
+            class="rounded-[var(--momo-radius-sm)] w-full border text-[var(--text-color)] {(fieldErrors.content || contentOverLimit) ? 'border-red-500' : 'border-[var(--button-border-color)]'} focus:outline-none focus:border-[var(--link-color)] text-sm p-3 min-h-[100px]"
             bind:this={contentEl}
+            on:blur={() => validateField('content')}
+            on:input={() => clearFieldError('content')}
+            aria-invalid={(fieldErrors.content || contentOverLimit) ? 'true' : undefined}
+            aria-describedby={(fieldErrors.content || contentOverLimit) ? 'comment-form-error' : undefined}
             bind:value={content}></textarea>
         {/if}
 
-        <div class="text-right text-sm text-[var(--text-color)]/70 mt-1">
-          {#if !isContentWithinLimit(content)}
-            <span class="text-red-500 ml-2">{t('comments.contentTooLong') || '内容超出限制'}</span>
-          {/if}
-        </div>
+        <!-- 唯一的一条表单级错误提示：取 author → email → url → content 中第一个非法字段的文案 -->
+        {#if shownFormError}
+          <p id="comment-form-error" class="mt-1 text-xs text-red-500" role="alert">{errorText(shownFormError)}</p>
+        {/if}
       </div>
 
       <div class="relative flex flex-wrap justify-between items-center gap-3">
-        <!-- 表情按钮固定在输入框下方左侧；后端关闭表情或地址列表为空时整体不渲染 -->
+        <!-- 表情按钮：后端关闭表情或地址列表为空时不渲染 -->
         {#if emojiAvailable}
           <EmojiPicker {language} cdnUrls={emojiCdnUrls} disabled={showPreview}
             bind:emojiSet onPick={insertEmoji} />
@@ -604,12 +748,12 @@
             type="button"
             on:click={togglePreview}
             disabled={!showPreview && !content.trim()}
-            class="rounded px-4 py-2 text-sm font-medium text-[var(--text-color)] border border-[var(--button-border-color)] hover:bg-[var(--button-hover-bg-color)] disabled:opacity-50 disabled:cursor-not-allowed"
+            class="rounded-[var(--momo-radius-sm)] px-4 py-2 text-sm font-medium text-[var(--text-color)] border border-[var(--button-border-color)] hover:bg-[var(--button-hover-bg-color)] active:bg-[var(--button-hover-bg-color)] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:active:bg-transparent"
           >
             {showPreview ? t('comments.write') : t('comments.preview')}
           </button>
-          <button type="submit" disabled={submitting || !isContentWithinLimit(content) || (verifyEnabled && verifyTicket === null)}
-            class="rounded px-4 py-2 text-sm font-medium text-[var(--text-color)] border border-[var(--button-border-color)] hover:bg-[var(--button-hover-bg-color)] disabled:opacity-50">
+          <button type="submit" disabled={submitting || !canSubmit}
+            class="rounded-[var(--momo-radius-sm)] px-4 py-2 text-sm font-medium text-[var(--text-color)] border border-[var(--button-border-color)] hover:bg-[var(--button-hover-bg-color)] active:bg-[var(--button-hover-bg-color)] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:active:bg-transparent">
             {submitting ? t('comments.sending') : t('comments.send')}
           </button>
         </div>
@@ -617,10 +761,9 @@
     </form>
   </div>
 
-  <!-- 评论区 -->
   <div class="" id="comments-content">
     {#if !loadingMore && loading}
-      <div data-aos="fade-up" data-test="comments-loading"
+      <div data-reveal="rise" data-test="comments-loading"
         class="flex flex-col items-center justify-center gap-3 py-10 text-center">
         <svg class="animate-spin h-6 w-6 text-[var(--text-color)]/70" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true">
           <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
@@ -629,33 +772,52 @@
         <p class="text-sm text-[var(--text-color)]/80">{t('comments.loading') || '正在加载评论...'}</p>
       </div>
     {:else if error}
-      <div data-aos="fade-up" data-test="comments-error"
+      <div data-reveal="rise" data-test="comments-error"
         class="flex flex-col items-center justify-center gap-3 py-10 text-center">
         <p class="text-sm text-red-500" data-test="comments-error-text">{error}</p>
       </div>
     {:else}
-      <h4 data-aos="fade-up" class="text-[var(--text-color)] text-base font-semibold mt-6 mb-4">{countComments(comments)} {t('comments.comments')}</h4>
+      <div class="flex items-center justify-between gap-3 mt-6 mb-4">
+        <h4 data-reveal="rise" class="text-[var(--text-color)] text-base font-semibold">{countComments(comments)} {t('comments.comments')}</h4>
+        <!-- 排序切换：仅在 comment_sort_switchable === 'true' 且选项 ≥ 2 时提供给访客；
+             按钮与顺序完全由后端 meta comment_sort_options 决定（默认 最新 | 最早，可含 最热门） -->
+        {#if sortSwitchable && sortOptions.length > 1}
+          <div data-test="comment-sort" role="group" aria-label={t('comments.sortLabel')} class="flex items-center gap-2 text-sm">
+            {#each sortOptions as option, index (option)}
+              {#if index > 0}
+                <span aria-hidden="true" class="text-[var(--button-border-color)]">|</span>
+              {/if}
+              <button type="button" data-test={`comment-sort-${option}`}
+                aria-pressed={sortOrder === option}
+                on:click={() => handleSortChange(option)}
+                class="cursor-pointer bg-transparent border-0 p-0 transition-colors duration-200 hover:text-[var(--link-color)] {sortOrder === option ? 'text-[var(--link-color)] font-semibold' : 'text-[var(--text-color-70)]'}">
+                {sortLabel(option)}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
 
       <div class="space-y-6">
-        {#each comments as c}
-          <div in:fly={{ y: 24, duration: 400, opacity: 0 }}>
-            <CommentItem {c} {postSlug} {author} {email} {url} {language} {apiUrl}
-              {bloggerBadgeEnabled} {bloggerBadgeText} {adminCommentKeyConfigured} {adminEmailHashes}
-              emojiImages={emojiImages} {emojiCdnUrls} {emojiEnabled}
-              on:emojiSetChange={(e) => (emojiSet = e.detail)}
-              on:reply={(e) => setReplyingTo(e.detail)}
-              on:cancel={() => setReplyingTo(null)}
-              on:submit={async (e) => {
-                await submitComment(e.detail.parentId, e.detail);
-              }}
-              replyingToId={replyingToId}
-              replySubmittingId={replySubmittingId}
-              on:userInfoChange={(e) => {
-                author = e.detail.author;
-                email = e.detail.email;
-                url = e.detail.url;
-              }} />
-          </div>
+        <!-- keyed：列表刷新后按评论 id 复用实例，点赞的本地态不会错位到别的评论上 -->
+        {#each comments as c (c.id)}
+          <!-- 入场交给 CommentItem 自己的 data-reveal，这里不要再套 in:fly（两段动画会叠加） -->
+          <CommentItem {c} {postSlug} {author} {email} {url} {language} {apiUrl}
+            {bloggerBadgeEnabled} {bloggerBadgeText} {adminCommentKeyConfigured} {adminEmailHashes}
+            emojiImages={emojiImages} {emojiCdnUrls} {emojiEnabled} {verifyReady} {likesEnabled}
+            on:emojiSetChange={(e) => (emojiSet = e.detail)}
+            on:reply={(e) => setReplyingTo(e.detail)}
+            on:cancel={() => setReplyingTo(null)}
+            on:submit={async (e) => {
+              await submitComment(e.detail.parentId, e.detail);
+            }}
+            replyingToId={replyingToId}
+            replySubmittingId={replySubmittingId}
+            on:userInfoChange={(e) => {
+              author = e.detail.author;
+              email = e.detail.email;
+              url = e.detail.url;
+            }} />
         {/each}
       </div>
 
@@ -663,7 +825,7 @@
         <div class="flex justify-center mt-8">
           <button on:click={loadMoreComments}
             disabled={loadingMore}
-            class="px-6 py-2.5 w-full text-sm font-medium text-[var(--text-color)] bg-transparent hover:bg-[var(--button-hover-color)] active:bg-[var(--button-hover-color)] transition-colors duration-300 ease-in-out disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2">
+            class="rounded-[var(--momo-radius-sm)] px-6 py-2.5 w-full text-sm font-medium text-[var(--text-color)] bg-transparent hover:bg-[var(--button-hover-color)] active:bg-[var(--button-hover-color)] transition-colors duration-300 ease-in-out disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2">
             {#if loadingMore}
               <svg class="animate-spin h-4 w-4 text-[var(--text-color)]" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                 <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>

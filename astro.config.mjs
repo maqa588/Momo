@@ -8,6 +8,8 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import remarkDirective from 'remark-directive';
 import rehypeComponents from "rehype-components";
+import svelte from "@astrojs/svelte";
+import swupIntegration from '@swup/astro';
 
 import { admonition } from "./src/plugins/rehype-component-admonition.ts";
 import { parseDirectiveNode } from "./src/plugins/remark-directive-rehype.ts";
@@ -21,9 +23,14 @@ import { remarkCombined } from './src/plugins/remark-combined.ts';
 import { remarkTypst } from './src/plugins/remark-typst.ts';
 import { remarkReadingTime } from './src/plugins/remark-reading-time.ts';
 import { remarkLqip } from './src/plugins/remark-lqip.ts';
+import { rehypeSearchAnchor } from './src/plugins/rehype-search-anchor.ts';
+import { rehypePageFeatures } from './src/plugins/rehype-page-features.ts';
+import { rehypeMermaid } from './src/plugins/rehype-mermaid.ts';
+import { remarkHasMath } from './src/plugins/remark-has-math.ts';
+import { rehypePrivateEncrypt } from './src/plugins/rehype-private-encrypt.ts';
 
-import svelte from "@astrojs/svelte";
-import swupIntegration from '@swup/astro';
+import zhCN from './src/i18n/language/zh-cn.ts';
+import en from './src/i18n/language/en.ts';
 
 const swup =
   /** @type {(options: Omit<NonNullable<Parameters<typeof swupIntegration>[0]>, 'accessibility' | 'smoothScrolling'> & Record<string, unknown>) => import('astro').AstroIntegration} */
@@ -37,6 +44,7 @@ import { ecThemeOptions } from "./ec.config.mjs";
 const ecSettings = siteConfig.expressiveCode ?? {};
 const ecEnabled = ecSettings.enable !== false;
 const collageSettings = siteConfig.theme?.imageCollage ?? {};
+const encryptBlocks = process.env.NODE_ENV !== 'development';
 
 // https://astro.build/config
 export default defineConfig({
@@ -100,6 +108,7 @@ export default defineConfig({
     processor: unified({
       remarkPlugins: [
         remarkMath,
+        remarkHasMath,
         remarkReadingTime,
         remarkDirective,
         remarkTypst,
@@ -110,12 +119,17 @@ export default defineConfig({
       rehypePlugins: [
         rehypeKatex,
         customFigurePlugin,
-        // [文字](url){target="_blank"}：新标签页打开 + 右上箭头图标
+        rehypeMermaid,
         rehypeLinkTarget,
         [rehypeImageCollage, {
           enable: collageSettings.enable !== false,
           maxColumns: collageSettings.maxColumns ?? 4,
           publicDir: fileURLToPath(new URL('./public/', import.meta.url))
+        }],
+        [rehypePrivateEncrypt, {
+          encrypt: encryptBlocks,
+          defaultLocale: i18nConfig.defaultLanguage,
+          messages: { 'zh-cn': zhCN.privateBlock, en: en.privateBlock },
         }],
         [
           rehypeComponents,
@@ -132,10 +146,18 @@ export default defineConfig({
             },
           },
         ],
+        [
+          rehypeSearchAnchor,
+          {
+            excludeDirs: [fileURLToPath(new URL('./src/content/memos/', import.meta.url))],
+          },
+        ],
+        rehypePageFeatures,
       ]
     })
   },
   vite: {
-    plugins: [tailwindcss()]
+    plugins: [tailwindcss()],
+    build: { chunkSizeWarningLimit: 800 }
   }
 });

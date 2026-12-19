@@ -1,9 +1,14 @@
 // 冒烟测试：在 jsdom 中真实点击「新建文章」→ 创建 → 编辑 → 实时预览 → 保存 → 删除
-// 覆盖：el() 只读属性（input.list）、空路径自动生成 yyyy/yyyy-mm-dd
+// 覆盖：新建弹窗标题 / 自定义分类、空路径自动生成 yyyy/yyyy-mm-dd、el() 只读属性（input.list）、
+//       文章信息弹窗的私密开关与分类下拉、列表批量模式的开关、媒体库图床弹窗 / 外链 Markdown / 图床设置 / 大图详情（不执行上传与删除）、
+//       配置页的统计开关与自定义脚本、碎碎念列表 / 新建 / 编辑 / 删除（含日期与实时预览）
 import { JSDOM } from 'jsdom'
 
+// 默认打 5188；临时起了别的端口时用 CMS_SMOKE_URL 覆盖（如 CMS_SMOKE_URL=http://localhost:5189/）
+const BASE = process.env.CMS_SMOKE_URL || 'http://localhost:5188/'
+
 const dom = new JSDOM('<!doctype html><html><body><div id="app"></div></body></html>', {
-  url: 'http://localhost:5188/',
+  url: BASE,
   pretendToBeVisual: true,
 })
 
@@ -22,6 +27,9 @@ setGlobal('Node', window.Node)
 setGlobal('Event', window.Event)
 setGlobal('HashChangeEvent', window.HashChangeEvent)
 setGlobal('KeyboardEvent', window.KeyboardEvent)
+// 页面模块直接读全局 localStorage / sessionStorage（浏览器里就是 window 上这两个）
+setGlobal('localStorage', window.localStorage)
+setGlobal('sessionStorage', window.sessionStorage)
 setGlobal('confirm', () => true)
 setGlobal('requestAnimationFrame', (cb) => setTimeout(cb, 0))
 window.confirm = () => true
@@ -60,7 +68,7 @@ async function waitFor(fn, timeout = 8000, interval = 100) {
 // 轮询直到文章被删除（GET 返回 404）
 async function waitDeleted(path, timeout = 10000) {
   return waitFor(async () => {
-    const res = await realFetch('http://localhost:5188/api/articles/' + encodeURI(path))
+    const res = await realFetch(new URL('/api/articles/' + encodeURI(path), BASE).href)
     return res.status === 404
   }, timeout, 200)
 }
@@ -96,19 +104,50 @@ if (app.querySelector('.article-table')) throw new Error('FAIL: 切回卡片视�
 if (app.querySelector('#article-list').classList.contains('is-table')) throw new Error('FAIL: 卡片视图容器仍带表格样式')
 console.log('PASS: 卡片视图切换成功')
 
-// ---------- 2. 点击「新建文章」打开弹窗（复现原 bug 的位置） ----------
+// ---------- 1.3 主题按钮：按 跟随系统 → 浅色 → 深色 顺序循环，不弹菜单 ----------
+const themeBtn = app.querySelector('.theme-btn')
+if (!themeBtn) throw new Error('FAIL: 顶栏缺少主题按钮')
+window.localStorage.setItem('cms-theme', 'auto')
+for (const expected of ['light', 'dark', 'auto']) {
+  themeBtn.click()
+  const actual = window.localStorage.getItem('cms-theme')
+  if (actual !== expected) throw new Error(`FAIL: 主题切换顺序错误（期望 ${expected}，实际 ${actual}）`)
+  if (document.querySelector('.cms-popover')) throw new Error('FAIL: 点击主题按钮不应再弹出菜单')
+}
+window.localStorage.setItem('cms-theme', 'auto')
+console.log('PASS: 主题按钮按顺序循环切换，无弹窗')
+
+// ---------- 2. 点击「新建文章」打开弹窗 ----------
 btnNew.click()
 await sleep(300)
-const modalInput = app.querySelector('.modal input')
+const titleField = document.getElementById('new-title')
+const pathField = document.getElementById('new-path')
 const modalSubmit = document.getElementById('modal-submit')
-if (!modalInput || !modalSubmit) throw new Error('FAIL: 新建弹窗未打开')
-console.log('PASS: 点击新建文章，弹窗正常打开（不再抛 list 只读属性错误）')
+const combo = app.querySelector('.modal .cms-combo')
+const comboInput = combo?.querySelector('.cms-combo-input')
+if (!titleField || !pathField || !modalSubmit || !comboInput) {
+  throw new Error('FAIL: 新建弹窗字段缺失（标题 / 路径 / 可输入分类下拉）')
+}
+console.log('PASS: 点击新建文章，弹窗打开且标题 / 路径 / 分类下拉齐全')
 
-// ---------- 3. 填写并创建 ----------
-const inputs = app.querySelectorAll('.modal input')
-inputs[0].value = 'smoke-test-post' // 路径
-const submitBtn = document.getElementById('modal-submit')
-submitBtn.click()
+// ---------- 2.1 分类：输入自定义分类 → 出现「使用「xxx」」→ 点击采用 ----------
+comboInput.value = '冒烟分类'
+comboInput.dispatchEvent(new window.Event('input', { bubbles: true }))
+await sleep(60)
+const createRow = document.querySelector('.cms-select-panel .cms-select-option.is-create')
+if (!createRow || !createRow.textContent.includes('冒烟分类')) {
+  throw new Error('FAIL: 输入自定义分类后未出现「使用当前输入」选项')
+}
+createRow.click()
+await sleep(30)
+if (comboInput.value !== '冒烟分类') throw new Error('FAIL: 采用自定义分类后未回填输入框')
+if (document.querySelector('.cms-select-panel')) throw new Error('FAIL: 采用分类后下拉面板未收起')
+console.log('PASS: 分类下拉支持自定义分类')
+
+// ---------- 3. 填写标题 / 路径并创建 ----------
+titleField.value = '冒烟测试文章'
+pathField.value = 'smoke-test-post'
+modalSubmit.click()
 
 // 等待跳转（api.create 完成）
 const navigated = await waitFor(() => location.hash.startsWith('#/edit/'), 10000)
@@ -123,17 +162,83 @@ const titleInput = document.getElementById('f-title')
 const mdEditor = document.getElementById('md-editor')
 const frame = document.getElementById('preview-frame')
 if (!titleInput || !mdEditor || !frame) throw new Error('FAIL: 编辑器页面元素缺失')
-console.log('PASS: 编辑器渲染（表单 + textarea + 预览 iframe）')
+if (titleInput.value !== '冒烟测试文章') {
+  throw new Error('FAIL: 新建弹窗的标题未写入 frontmatter，实际为 ' + titleInput.value)
+}
+const catField = document.getElementById('f-category')
+if (!catField || catField.value !== '冒烟分类') {
+  throw new Error('FAIL: 新建弹窗的分类未写入 frontmatter，实际为 ' + (catField && catField.value))
+}
+console.log('PASS: 编辑器渲染（表单 + textarea + 预览 iframe），标题 / 分类已写入')
+
+// ---------- 4.1 文章信息弹窗：分类是自研下拉；私密开关控制密码框 ----------
+document.getElementById('btn-info').click()
+await sleep(150)
+const infoModal = document.getElementById('info-modal')
+const pwdField = document.getElementById('f-password')
+const privateBox = document.getElementById('f-private')
+const catCombo = infoModal?.querySelector('.info-field .cms-combo')
+if (!infoModal || infoModal.hidden || !pwdField || !privateBox || !catCombo) {
+  throw new Error('FAIL: 文章信息弹窗缺少分类下拉 / 私密开关 / 密码框')
+}
+if (!pwdField.disabled) throw new Error('FAIL: 未勾选私密文章时密码框应禁用')
+privateBox.click() // 开启私密：创建 password 字段、密码框可输入
+if (pwdField.disabled) throw new Error('FAIL: 勾选私密文章后密码框应可输入')
+pwdField.value = '冒烟密码'
+pwdField.dispatchEvent(new window.Event('input', { bubbles: true }))
+privateBox.click() // 取消私密：清空密码并重新禁用
+if (!pwdField.disabled || pwdField.value !== '') {
+  throw new Error('FAIL: 取消私密文章后密码框应清空并禁用')
+}
+
+// 发布日期同样换成了自研日历（原生 date 输入已替换）
+const pubdateField = document.getElementById('f-pubdate')
+const pubdateBox = pubdateField?.closest('.cms-date')
+if (!pubdateField || !pubdateBox || !/^\d{4}-\d{2}-\d{2}$/.test(pubdateField.value)) {
+  throw new Error('FAIL: 文章信息弹窗的发布日期不是 YYYY-MM-DD 的日历控件: ' + pubdateField?.value)
+}
+pubdateBox.querySelector('.cms-date-toggle').click()
+const infoPanel = await waitFor(() => document.querySelector('.cms-date-panel:not([hidden])'), 3000)
+if (!infoPanel) throw new Error('FAIL: 文章信息弹窗里日历面板未展开')
+const infoDay = [...infoPanel.querySelectorAll('.cms-date-day')].find(
+  (cell) => cell.dataset.date && cell.dataset.date !== pubdateField.value,
+)
+if (!infoDay) throw new Error('FAIL: 文章信息弹窗的日历没有可点选的日期')
+infoDay.click()
+if (pubdateField.value !== infoDay.dataset.date) {
+  throw new Error(`FAIL: 文章信息弹窗里点选日期未写回（${pubdateField.value} ≠ ${infoDay.dataset.date}）`)
+}
+if (document.querySelector('.cms-date-panel')) throw new Error('FAIL: 选完日期后日历面板未收起')
+// 点选日期要真的驱动编辑器 state（input 事件 → state.data.pubDate → 脏标记）
+const dirtyAfterDate = document.getElementById('dirty-badge')
+if (!dirtyAfterDate || dirtyAfterDate.hidden) {
+  throw new Error('FAIL: 点选发布日期后编辑器未标记为已修改')
+}
+
+document.getElementById('info-done').click()
+await sleep(80)
+console.log('PASS: 文章信息弹窗：分类为自研下拉，私密开关联动密码框，发布日期为自研日历')
 
 // 等待首次预览渲染
 const previewOk = await waitFor(() => frame.srcdoc && frame.srcdoc.length > 200, 15000)
 if (!previewOk) throw new Error('FAIL: 预览未渲染')
 console.log('PASS: 实时预览已渲染, srcdoc len=' + frame.srcdoc.length)
 
+// 预览的增量更新走 postMessage（父窗口 → iframe）：jsdom 里把发进去的消息记下来，
+// 这样「文档没重建、只打了补丁」这条路径也能被断言到
+const frameMessages = []
+frame.contentWindow?.addEventListener('message', (e) => frameMessages.push(e.data))
+const previewHtml = () =>
+  frame.srcdoc +
+  frameMessages
+    .filter((m) => m && m.type === 'cms-render' && typeof m.html === 'string')
+    .map((m) => m.html)
+    .join('')
+
 // ---------- 5. 修改正文 → 防抖预览 ----------
 mdEditor.value = '# 冒烟测试\n\n::note[hello]\n\n$E=mc^2$'
 mdEditor.dispatchEvent(new window.Event('input', { bubbles: true }))
-const preview2 = await waitFor(() => frame.srcdoc.includes('admonition-title'), 15000)
+const preview2 = await waitFor(() => previewHtml().includes('admonition-title'), 15000)
 if (!preview2) throw new Error('FAIL: 编辑后预览未更新（含 note 组件）')
 console.log('PASS: 编辑正文后实时预览更新（Alert 组件渲染成功）')
 
@@ -145,7 +250,7 @@ const dirtyBadge = document.getElementById('dirty-badge')
 console.log('PASS: 保存完成, dirty=' + (!dirtyBadge || dirtyBadge.hidden))
 
 // ---------- 7. 清理测试文章 ----------
-const delBtn = document.querySelector('.btn-danger')
+const delBtn = document.getElementById('btn-delete')
 const smokePath = 'smoke-test-post'
 delBtn.click()
 const smokeDeleted = await waitDeleted(smokePath)
@@ -153,28 +258,430 @@ if (!smokeDeleted) throw new Error('FAIL: smoke-test-post 删除未完成')
 console.log('PASS: 删除完成, hash=' + location.hash)
 
 // ---------- 8. 空路径新建 → 自动生成 yyyy/yyyy-mm-dd ----------
-await render(renderList)
-await sleep(300)
-document.getElementById('btn-new').click()
-await sleep(200)
-const modalInputs = app.querySelectorAll('.modal input')
-modalInputs[0].value = '' // 路径留空
-document.getElementById('modal-submit').click()
-const autoPath = await waitFor(() => {
-  const m = location.hash.match(/^#\/edit\/(\d{4})\/(\d{4}-\d{2}-\d{2})$/)
-  return m ? m[1] + '/' + m[2] : null
-}, 10000)
-if (!autoPath) throw new Error('FAIL: 空路径未自动生成日期路径 (hash=' + location.hash + ')')
-console.log('PASS: 空路径自动生成 → #/edit/' + autoPath)
+// 今天已经有同路径的文章（很可能是用户自己的内容）时直接跳过：新建会被拒绝，也绝不能覆盖
+const { autoPath: defaultArticlePath } = await import('./src/pages/new-article.ts')
+const todayPath = defaultArticlePath()
+const todayExists = await fetch('/api/articles/' + encodeURI(todayPath))
+  .then((res) => res.ok)
+  .catch(() => false)
+if (todayExists) {
+  console.log('SKIP: 日期路径 ' + todayPath + ' 已有文章，跳过空路径自动生成测试')
+} else {
+  await render(renderList)
+  await sleep(300)
+  document.getElementById('btn-new').click()
+  await sleep(200)
+  document.getElementById('new-title').value = '自动路径文章'
+  document.getElementById('new-path').value = '' // 路径留空
+  document.getElementById('modal-submit').click()
+  const autoPath = await waitFor(() => {
+    const m = location.hash.match(/^#\/edit\/(\d{4})\/(\d{4}-\d{2}-\d{2})$/)
+    return m ? m[1] + '/' + m[2] : null
+  }, 10000)
+  if (!autoPath) throw new Error('FAIL: 空路径未自动生成日期路径 (hash=' + location.hash + ')')
+  console.log('PASS: 空路径自动生成 → #/edit/' + autoPath)
 
-// 清理自动生成的文章
-const autoPathStr = decodeURIComponent(location.hash.replace(/^#\/edit\//, ''))
-await render(renderEditor, autoPathStr)
-await sleep(500)
-document.querySelector('.btn-danger').click()
-const autoDeleted = await waitDeleted(autoPathStr)
-if (!autoDeleted) throw new Error('FAIL: 自动生成文章删除未完成: ' + autoPathStr)
-console.log('PASS: 自动生成文章已删除 (' + autoPathStr + ')')
+  // 清理自动生成的文章
+  const autoPathStr = decodeURIComponent(location.hash.replace(/^#\/edit\//, ''))
+  await render(renderEditor, autoPathStr)
+  await sleep(500)
+  document.getElementById('btn-delete').click()
+  const autoDeleted = await waitDeleted(autoPathStr)
+  if (!autoDeleted) throw new Error('FAIL: 自动生成文章删除未完成: ' + autoPathStr)
+  console.log('PASS: 自动生成文章已删除 (' + autoPathStr + ')')
+}
+
+// ---------- 9. 列表批量模式：默认隐藏，点按钮才出现多选框与操作条 ----------
+await render(renderList)
+const batchToggle = await waitFor(() => document.getElementById('batch-toggle'))
+const batchBar = document.getElementById('batch-bar')
+if (!batchToggle || !batchBar) throw new Error('FAIL: 批量操作按钮/操作条缺失')
+if (batchBar.hidden !== true) throw new Error('FAIL: 批量操作条默认应隐藏')
+if (app.querySelectorAll('.card-check').length) throw new Error('FAIL: 默认不应出现卡片多选框')
+batchToggle.click()
+await sleep(150)
+if (batchBar.hidden !== false) throw new Error('FAIL: 开启批量模式后操作条应显示')
+if (!app.querySelectorAll('.card-check').length) throw new Error('FAIL: 开启批量模式后卡片应出现多选框')
+batchToggle.click()
+await sleep(150)
+if (batchBar.hidden !== true || app.querySelectorAll('.card-check').length) {
+  throw new Error('FAIL: 退出批量模式后应恢复默认')
+}
+console.log('PASS: 批量模式默认关闭，开关切换正常')
+
+// ---------- 10. 媒体库：列表渲染 + 图床弹窗 / 大图开关（不执行上传与删除） ----------
+const { renderMedia } = await import('./src/pages/MediaPage.ts')
+await render(renderMedia)
+const mediaCards = await waitFor(() => app.querySelectorAll('.media-card').length, 15000)
+if (!mediaCards) throw new Error('FAIL: 媒体库未渲染图片卡片')
+if (app.querySelectorAll('.media-check').length) throw new Error('FAIL: 媒体库默认不应出现多选框')
+if (app.querySelectorAll('.media-card .media-act').length) throw new Error('FAIL: 卡片上不应直接放操作按钮')
+document.getElementById('media-upload').click()
+const uploadDialog = await waitFor(() => app.querySelector('.media-upload-dialog'), 5000)
+if (!uploadDialog || !app.querySelector('.media-dropzone')) throw new Error('FAIL: 图床上传弹窗未打开')
+if (!app.querySelector('.media-quality-range')) throw new Error('FAIL: 上传弹窗缺少压缩质量滑块')
+if (!app.querySelector('.media-estimate-summary')) throw new Error('FAIL: 上传弹窗缺少预估大小区域')
+console.log('PASS: 图床上传弹窗打开，含拖拽区、目标选择与压缩质量')
+const uploadTargets = [...uploadDialog.querySelectorAll('.media-tabs .media-tab')].map((b) => b.textContent)
+if (!uploadTargets.includes('图床')) throw new Error('FAIL: 上传弹窗缺少「图床」目标')
+document.getElementById('media-host').click()
+const hostDialog = await waitFor(() => app.querySelector('.media-host-settings'), 5000)
+if (!hostDialog) throw new Error('FAIL: 图床设置弹窗未打开')
+if (!hostDialog.querySelector('.cms-select-trigger')) throw new Error('FAIL: 图床设置缺少类型下拉')
+if (hostDialog.querySelectorAll('.modal-field').length < 3) throw new Error('FAIL: 图床设置字段过少')
+hostDialog.querySelector('.modal-actions .btn').click()
+await sleep(100)
+if (app.querySelector('.media-host-settings')) throw new Error('FAIL: 图床设置弹窗未关闭')
+console.log('PASS: 上传弹窗含图床目标，图床设置弹窗可开关')
+const feedInputs = app.querySelectorAll('.media-external-row .input')
+app.querySelector('.media-external summary').click()
+feedInputs[0].value = 'https://example.com/a.png'
+feedInputs[1].value = '回归测试'
+app.querySelector('.media-external-row .btn').click()
+await sleep(100)
+const md = app.querySelector('.media-result-md')?.textContent || ''
+if (md !== '![回归测试](https://example.com/a.png)') throw new Error('FAIL: 外链 Markdown 生成错误: ' + md)
+console.log('PASS: 外链生成 Markdown 片段')
+closeDialog()
+await sleep(100)
+if (app.querySelector('.media-upload-dialog')) throw new Error('FAIL: 上传弹窗未关闭')
+
+document.getElementById('media-batch-toggle').click()
+await sleep(100)
+document.getElementById('media-batch-toggle').click()
+await sleep(100)
+app.querySelector('.media-card .media-thumb').click()
+if (!(await waitFor(() => app.querySelector('.media-lightbox'), 5000))) throw new Error('FAIL: 大图详情未打开')
+const detailActions = [...app.querySelectorAll('.media-detail-actions .btn')].map((b) => b.textContent)
+for (const label of ['复制 Markdown', '复制 alt', '替换图片', '移动到…', '重命名', '删除']) {
+  if (!detailActions.includes(label)) throw new Error('FAIL: 详情缺少操作「' + label + '」')
+}
+app.querySelector('.media-lightbox-close').click()
+await sleep(100)
+if (app.querySelector('.media-lightbox')) throw new Error('FAIL: 大图详情未关闭')
+console.log('PASS: 媒体库多选开关、详情操作与大图开关正常')
+
+// ---------- 10.1 媒体库：分组顺序可在「博客顺序 / ID 顺序」之间切换 ----------
+const orderBlog = document.getElementById('media-order-blog')
+const orderId = document.getElementById('media-order-id')
+if (!orderBlog || !orderId) throw new Error('FAIL: 媒体库缺少分组顺序切换')
+orderId.click()
+await sleep(300)
+if (!orderId.classList.contains('active') || orderBlog.classList.contains('active')) {
+  throw new Error('FAIL: 切到 ID 顺序后按钮状态未更新')
+}
+orderBlog.click()
+await sleep(300)
+if (!orderBlog.classList.contains('active') || orderId.classList.contains('active')) {
+  throw new Error('FAIL: 切回博客顺序后按钮状态未更新')
+}
+console.log('PASS: 媒体库分组顺序可切换（博客顺序 / ID 顺序）')
+
+// ---------- 10.2 配置页：网站统计开关与自定义脚本 ----------
+const { renderConfig } = await import('./src/pages/ConfigPage.ts')
+await render(renderConfig)
+const analyticsSection = await waitFor(() => document.getElementById('cfg-analytics'), 15000)
+if (!analyticsSection) throw new Error('FAIL: 配置页缺少「网站统计」分区')
+const analyticsScript = analyticsSection.querySelector('textarea')
+if (!analyticsScript || !analyticsScript.value.includes('umami')) {
+  throw new Error('FAIL: 统计脚本文本框没有显示当前脚本')
+}
+const analyticsEnable = analyticsSection.querySelector('.cfg-row-check input[type=checkbox]')
+if (!analyticsEnable || analyticsEnable.checked !== true) throw new Error('FAIL: 统计开关默认状态错误')
+console.log('PASS: 配置页可查看 / 编辑统计脚本')
+
+// ---------- 11. 编辑器：从媒体库一次插入多张图片 ----------
+await render(renderEditor, 'markdown')
+const editorMd = await waitFor(() => document.getElementById('md-editor'), 10000)
+if (!editorMd) throw new Error('FAIL: 编辑器未渲染')
+
+// 提示块类型色点必须和正文里的提示块图标同色（NOTE_TYPES 与 markdown.css 对齐）
+const alertCaret = [...app.querySelectorAll('.tool-caret')]
+  .find((b) => b.getAttribute('aria-label') === '选择提示块类型')
+if (!alertCaret) throw new Error('FAIL: 工具栏缺少提示块类型箭头')
+alertCaret.click()
+const dots = await waitFor(() => {
+  const list = [...document.querySelectorAll('.cms-popover .cms-pop-dot')]
+  return list.length === 5 ? list : null
+}, 3000)
+if (!dots) throw new Error('FAIL: 提示块类型菜单没有渲染 5 个色点')
+const toRgb = (value) => {
+  const matched = /^#([0-9a-f]{6})$/i.exec(value)
+  if (!matched) return value
+  const n = parseInt(matched[1], 16)
+  return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`
+}
+const expectedDots = ['#757575', '#009400', '#4cb3d4', '#e13238', '#e6a700'].map(toRgb)
+const dotColors = dots.map((d) => toRgb(d.style.color))
+if (JSON.stringify(dotColors) !== JSON.stringify(expectedDots)) {
+  throw new Error('FAIL: 提示块色点与正文图标不一致: ' + dotColors.join(', '))
+}
+document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }))
+await sleep(100)
+console.log('PASS: 提示块色点与正文图标同色')
+
+document.getElementById('tool-media').click()
+if (!(await waitFor(() => app.querySelector('.media-picker-dialog'), 5000))) {
+  throw new Error('FAIL: 编辑器媒体库选图弹窗未打开')
+}
+if (!(await waitFor(() => app.querySelector('.picker-item'), 15000))) {
+  throw new Error('FAIL: 选图弹窗没有列出本文图片')
+}
+const pickerItems = app.querySelectorAll('.picker-item')
+if (pickerItems.length < 2) throw new Error('FAIL: 测试文章图片不足 2 张，无法验证多选插入')
+pickerItems[0].click()
+pickerItems[1].click()
+await sleep(100)
+const pickerInsert = document.getElementById('picker-insert')
+if (!pickerInsert || pickerInsert.disabled || !pickerInsert.textContent.includes('插入 2 张')) {
+  throw new Error('FAIL: 多选后「插入」按钮状态不正确: ' + (pickerInsert?.textContent || '缺失'))
+}
+pickerInsert.click()
+await sleep(300)
+if (app.querySelector('.media-picker-dialog')) throw new Error('FAIL: 插入后选图弹窗未关闭')
+const inserted = editorMd.value.match(/!\[[^\]]*\]\(\.\/[^)]+\)/g) || []
+if (inserted.length < 2) throw new Error('FAIL: 一次插入多张图片失败: ' + editorMd.value)
+console.log('PASS: 编辑器可从媒体库一次插入多张图片')
+
+// 关闭多选后恢复「点一张即插入」
+document.getElementById('tool-media').click()
+if (!(await waitFor(() => app.querySelector('.picker-item'), 15000))) {
+  throw new Error('FAIL: 第二次打开选图弹窗没有列出图片')
+}
+const multiToggle = document.getElementById('picker-multi')
+if (!multiToggle) throw new Error('FAIL: 选图弹窗缺少多选开关')
+multiToggle.click()
+await sleep(100)
+const beforeSingle = editorMd.value.length
+app.querySelector('.picker-item').click()
+await sleep(200)
+if (app.querySelector('.media-picker-dialog')) throw new Error('FAIL: 单选模式点击图片后弹窗未关闭')
+if (editorMd.value.length <= beforeSingle) throw new Error('FAIL: 单选模式点击图片未插入引用')
+console.log('PASS: 关闭多选后恢复点一张即插入')
+
+// ---------- 12. 预览里的图片拖拽排序：服务端分组元数据 + 源码改写的纯函数 ----------
+const { reorderImageTokens } = await import('./src/image-order.ts')
+const sampleBody = '开头\n\n![a](./a.png)\n\n![b](./b.png)\n\n![c](./c.png)\n\n结尾'
+const previewRes = await fetch('/api/preview', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    data: { title: '预览测试', pubDate: '2026-01-01' },
+    body: sampleBody,
+    base: '',
+    lang: 'zh-cn',
+  }),
+})
+if (!previewRes.ok) throw new Error('FAIL: /api/preview 请求失败 (' + previewRes.status + ')')
+const preview = await previewRes.json()
+if (!Array.isArray(preview.imageGroups) || preview.imageGroups.length !== 1) {
+  throw new Error('FAIL: 预览未返回单一图片组：' + JSON.stringify(preview.imageGroups))
+}
+const group = preview.imageGroups[0]
+if (group.gid !== 1 || group.images.length !== 3) {
+  throw new Error('FAIL: 图片组元数据不对：' + JSON.stringify(group))
+}
+const slices = group.images.map((img) => sampleBody.slice(img.start, img.end))
+if (slices.join('|') !== '![a](./a.png)|![b](./b.png)|![c](./c.png)') {
+  throw new Error('FAIL: 图片区间与正文对不上：' + slices.join('|'))
+}
+if (!preview.doc.includes('data-cms-gid="1"') || !preview.doc.includes('data-cms-idx="2"')) {
+  throw new Error('FAIL: 预览文档缺少拖拽排序用的 data-cms-gid / data-cms-idx 标注')
+}
+if (!preview.doc.includes('image-collage')) throw new Error('FAIL: 预览未生成拼图容器')
+// 增量更新要用的字段：正文 HTML + 文档外壳指纹
+if (typeof preview.html !== 'string' || !preview.html.includes('image-collage')) {
+  throw new Error('FAIL: /api/preview 未返回可增量更新的正文 html')
+}
+if (typeof preview.style !== 'string' || !preview.style) {
+  throw new Error('FAIL: /api/preview 未返回文档外壳指纹 style')
+}
+console.log('PASS: 预览返回图片组元数据（区间 / gid / idx 均可用于排序）')
+
+const patch = reorderImageTokens(sampleBody, group, [2, 0, 1])
+if (!patch) throw new Error('FAIL: 拖拽排序未生成替换区间')
+const reordered = sampleBody.slice(0, patch.start) + patch.text + sampleBody.slice(patch.end)
+if (reordered !== '开头\n\n![c](./c.png)\n\n![a](./a.png)\n\n![b](./b.png)\n\n结尾') {
+  throw new Error('FAIL: 拖拽排序结果不对：' + JSON.stringify(reordered))
+}
+const reSlices = patch.images.map((img) => reordered.slice(img.start, img.end))
+if (reSlices.join('|') !== '![c](./c.png)|![a](./a.png)|![b](./b.png)') {
+  throw new Error('FAIL: 换位后的区间没有跟着图片走：' + reSlices.join('|'))
+}
+if (reorderImageTokens(sampleBody, group, [0, 0, 0]) !== null) {
+  throw new Error('FAIL: 非法顺序应当被拒绝')
+}
+if (reorderImageTokens('x' + sampleBody, group, [0, 1, 2]) !== null) {
+  throw new Error('FAIL: 区间错位（正文被改过）应当被拒绝')
+}
+// 连续拖两次：第二次的 order 用图片的稳定 idx，位置映射必须仍然正确
+const patch2 = reorderImageTokens(reordered, { ...group, images: patch.images }, [0, 1, 2])
+if (!patch2) throw new Error('FAIL: 连续第二次拖拽排序失败')
+const restored = reordered.slice(0, patch2.start) + patch2.text + reordered.slice(patch2.end)
+if (restored !== sampleBody) throw new Error('FAIL: 连续两次拖拽未能还原顺序：' + JSON.stringify(restored))
+console.log('PASS: 拖拽排序可精确改写源码（含连续两次、非法输入拒绝）')
+
+// ---------- 12.1 视频引用：默认属性与 <source> 类型 / 路径 ----------
+const { videoEmbed, markdownFor, mediaKindOfFile } = await import('./src/media-shared.ts')
+const sampleVideo = {
+  kind: 'video',
+  path: 'videos/VID_20261215_164924.mp4',
+  name: 'VID_20261215_164924.mp4',
+  dir: 'videos',
+  articleDir: null,
+  url: '',
+  size: 0,
+  width: null,
+  height: null,
+  mtime: '',
+  altName: 'VID_20261215_164924',
+}
+const expectedVideo =
+  '<video muted loop playsinline controls>\n' +
+  '<source src="/videos/VID_20261215_164924.mp4" type="video/mp4">\n' +
+  '您的浏览器不支持 HTML5 视频。\n' +
+  '</video>'
+if (videoEmbed(sampleVideo, 'public') !== expectedVideo || markdownFor(sampleVideo, 'public') !== expectedVideo) {
+  throw new Error('FAIL: 视频 HTML5 片段生成错误: ' + videoEmbed(sampleVideo, 'public'))
+}
+if (mediaKindOfFile({ name: 'clip.mp4', type: '' }) !== 'video' || mediaKindOfFile({ name: 'a.png', type: '' }) !== 'image') {
+  throw new Error('FAIL: 文件类型识别错误')
+}
+console.log('PASS: 视频 HTML5 片段与媒体类型识别正确')
+
+// ---------- 13. 碎碎念：列表 / 新建 / 预览 / 编辑 / 删除 ----------
+// 只有 config 里 memos.enable 打开且 provider 为 local 时才可编辑；未启用时页面只显示
+// 启用提示，这一节退化为断言该提示（两种配置下都要通过）
+const { renderMemos } = await import('./src/pages/MemosPage.ts')
+await render(renderMemos)
+const memoStatus = await (await fetch('/api/memos/status')).json()
+const memoNew = await waitFor(() => document.getElementById('memo-new'), 10000)
+if (!memoNew) throw new Error('FAIL: 碎碎念页面未渲染「新建碎碎念」按钮')
+
+if (!memoStatus.editable) {
+  // 未启用 / provider 不是 local：新建与搜索禁用，列表换成启用提示
+  if (!memoNew.disabled) throw new Error('FAIL: 碎碎念不可编辑时新建按钮应禁用')
+  const notice = app.querySelector('.cms-empty')
+  if (!notice || !notice.textContent.includes('碎碎念当前不可编辑')) {
+    throw new Error('FAIL: 碎碎念不可编辑时未显示启用提示')
+  }
+  console.log('PASS: 碎碎念未启用时显示启用提示，新建按钮禁用')
+} else {
+  const memoFilesBefore = new Set(
+    (await (await fetch('/api/memos')).json()).memos.map((m) => m.file),
+  )
+
+  memoNew.click()
+  const memoDate = await waitFor(() => document.getElementById('memo-date'), 5000)
+  const memoEditor = document.getElementById('memo-editor')
+  const memoFrame = document.getElementById('memo-preview-frame')
+  if (!memoDate || !memoEditor || !memoFrame) {
+    throw new Error('FAIL: 碎碎念编辑器缺少日期 / 正文 / 预览 iframe')
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(memoDate.value)) {
+    throw new Error('FAIL: 新建碎碎念的日期默认值不是 YYYY-MM-DD: ' + memoDate.value)
+  }
+  const memoPreview = await waitFor(() => memoFrame.srcdoc && memoFrame.srcdoc.length > 200, 15000)
+  if (!memoPreview) throw new Error('FAIL: 碎碎念预览未渲染')
+
+  // 增量预览同样走 postMessage，这里把消息搜集起来一起断言
+  const memoFrameMessages = []
+  memoFrame.contentWindow?.addEventListener('message', (e) => memoFrameMessages.push(e.data))
+  const memoPreviewHtml = () =>
+    memoFrame.srcdoc +
+    memoFrameMessages
+      .filter((m) => m && m.type === 'cms-render' && typeof m.html === 'string')
+      .map((m) => m.html)
+      .join('')
+
+  memoEditor.value = '碎碎念冒烟测试\n\n**加粗**'
+  memoEditor.dispatchEvent(new window.Event('input', { bubbles: true }))
+  const memoPreview2 = await waitFor(() => memoPreviewHtml().includes('碎碎念冒烟测试'), 15000)
+  if (!memoPreview2) throw new Error('FAIL: 碎碎念正文修改后预览未更新')
+  console.log('PASS: 碎碎念弹窗渲染，日期 / 正文 / 实时预览可用')
+
+  // 日期选择：自研日历面板（原生 date 输入的浏览器默认样式已替换）
+  const { normalizeDateText } = await import('./src/date-picker.ts')
+  if (normalizeDateText('2026/1/2') !== '2026-01-02') {
+    throw new Error('FAIL: 日期归一化未处理 2026/1/2 → ' + normalizeDateText('2026/1/2'))
+  }
+  if (normalizeDateText('2026-02-31') !== '') {
+    throw new Error('FAIL: 不存在的日期（2026-02-31）应判为非法')
+  }
+  const dateField = memoDate.closest('.cms-date')
+  const dateToggle = dateField?.querySelector('.cms-date-toggle')
+  if (!dateToggle) throw new Error('FAIL: 碎碎念日期字段缺少日历按钮')
+  dateToggle.click()
+  const datePanel = await waitFor(() => document.querySelector('.cms-date-panel:not([hidden])'), 3000)
+  if (!datePanel) throw new Error('FAIL: 点日历按钮后日历面板未展开')
+  if (!datePanel.querySelector('.cms-date-day.is-today')) {
+    throw new Error('FAIL: 日历面板没有标出今天')
+  }
+  const otherDay = [...datePanel.querySelectorAll('.cms-date-day')].find(
+    (cell) => cell.dataset.date && cell.dataset.date !== memoDate.value,
+  )
+  if (!otherDay) throw new Error('FAIL: 日历面板没有可点选的日期')
+  otherDay.click()
+  if (memoDate.value !== otherDay.dataset.date) {
+    throw new Error(`FAIL: 点选日期未写回输入框（${memoDate.value} ≠ ${otherDay.dataset.date}）`)
+  }
+  if (document.querySelector('.cms-date-panel')) {
+    throw new Error('FAIL: 选中日期后日历面板未收起')
+  }
+  console.log('PASS: 日期选择使用自研日历面板，点选写回 YYYY-MM-DD')
+
+  document.getElementById('memo-save').click()
+  const memoCreated = await waitFor(async () => {
+    const list = await (await fetch('/api/memos')).json()
+    return list.memos.find(
+      (m) => !memoFilesBefore.has(m.file) && m.content.includes('碎碎念冒烟测试'),
+    )
+  }, 10000)
+  if (!memoCreated) throw new Error('FAIL: 新建碎碎念未写入 src/content/memos')
+  console.log('PASS: 新建碎碎念并保存 →', memoCreated.file)
+
+  const findMemoCard = (file) =>
+    [...app.querySelectorAll('.memo-admin-card')].find(
+      (card) => card.querySelector('.article-card-path')?.textContent === file,
+    )
+
+  let memoCard = await waitFor(() => findMemoCard(memoCreated.file), 8000)
+  if (!memoCard) throw new Error('FAIL: 保存后列表未刷新出新碎碎念卡片')
+
+  // 编辑：卡片上的「编辑」按钮打开同一个弹窗，正文应已带入
+  memoCard.querySelector('.memo-admin-actions .btn').click()
+  await sleep(200)
+  const memoEditor2 = document.getElementById('memo-editor')
+  if (!memoEditor2 || !memoEditor2.value.includes('碎碎念冒烟测试')) {
+    throw new Error('FAIL: 编辑碎碎念时未带入原有正文: ' + JSON.stringify(memoEditor2?.value))
+  }
+  memoEditor2.value = '碎碎念冒烟测试（已修改）'
+  memoEditor2.dispatchEvent(new window.Event('input', { bubbles: true }))
+  document.getElementById('memo-save').click()
+  const memoUpdated = await waitFor(async () => {
+    const list = await (await fetch('/api/memos')).json()
+    return list.memos.some((m) => m.file === memoCreated.file && m.content.includes('已修改'))
+  }, 10000)
+  if (!memoUpdated) throw new Error('FAIL: 编辑碎碎念未保存')
+  console.log('PASS: 编辑碎碎念并保存')
+
+  // 删除：列表卡片上的「删除」按钮（确认框已在测试环境里固定返回 true）
+  memoCard = await waitFor(() => findMemoCard(memoCreated.file), 8000)
+  if (!memoCard) throw new Error('FAIL: 编辑后列表里找不到该碎碎念')
+  memoCard.querySelector('.memo-admin-actions .btn-danger').click()
+  const memoDeleted = await waitFor(async () => {
+    const list = await (await fetch('/api/memos')).json()
+    return !list.memos.some((m) => m.file === memoCreated.file)
+  }, 10000)
+  if (!memoDeleted) throw new Error('FAIL: 删除碎碎念未完成: ' + memoCreated.file)
+  console.log('PASS: 删除碎碎念完成 (' + memoCreated.file + ')')
+}
+
+function closeDialog() {
+  const btns = [...app.querySelectorAll('.media-upload-dialog .modal-actions .btn')]
+  const close = btns.find((b) => b.textContent === '关闭')
+  close?.click()
+}
 
 console.log('\n=== 冒烟测试全部通过 ===')
 process.exit(0)

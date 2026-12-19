@@ -6,76 +6,65 @@
     <small><a href="../README.md">简体中文</a></small> <small><ins>English</ins></small>
 </div>
 
+Momo is taken from the initial nickname of every new user on Xiaohongshu, symbolizing a new beginning. The blog's design philosophy also comes from this: starting from simplicity and achieving a balance between complex features and minimalist design.
 
 ## ✨ Features
 
-Momo originates from Xiaohongshu📕, serving as the default nickname for every new user—symbolizing a fresh start. This philosophy guides our blog design, striking a balance between complex functionality and minimalist aesthetics.
-
-* **Minimalist Design**: Clean page layout with black and white as primary colors, accented by blue
-* **Dark Mode**: Supports manual switching or automatic system adaptation
-* **Photo cover**: the first page of the home page can use a full-screen photo as its cover, with the title and subtitle centered and enlarged on top of an adjustable black mask; scrolling down moves the title smoothly back to its place while the photo fades into a faint backdrop, and every other page keeps a very faint copy of it
-* **Client-side navigation**: in-site links are handled by [swup](https://swup.js.org/) instead of full page reloads, with hover preloading, fade transitions and "back / forward returns to the same spot"
-* **Mobile Adaptation**: Components optimized for mobile devices, delivering the same experience as desktop browsers
-* **Image experience**: Click any image to open the lightbox; consecutive images are automatically laid out as a grid; images inside posts support an LQIP gradient placeholder
-* **Extensive Markdown syntax**: KaTeX, Typst (compiled to SVG at build time), Alert components, GitHub / NetEase Music cards, quote component, ruby annotations, spoilers, rainbow text, underline, new-tab links, Expressive Code and more
-* **Local search**: Localized search built with [pagefind](https://pagefind.app/), no external service required
-* **Internationalization (i18n)**: Supports multilingual switching, currently available in Simplified Chinese and English
-* **Commenting**: Supports local deployment and Cloudflare deployment. See [Backend](https://github.com/Motues/Momo-Backend) for details; with silent verification enabled on the backend, visitors pass the human check automatically without solving puzzles or typing codes; once an emoji pack URL is configured on the backend, the comment box and reply boxes offer an emoji panel (image emoji and text emoticons) that inserts at the cursor and renders as small inline images in the body
-* **SEO**: canonical URLs, hreflang alternates, Open Graph / Twitter Cards, structured data, `sitemap.xml` and `robots.txt`
-* **Local CMS**: Start it with `pnpm cms` to edit posts with live preview (sharing the same Markdown pipeline as the blog) and to edit the site config, with autosave every 60 seconds while editing — no Markdown by hand
-* **Command line tool**: `pnpm momo` provides config backup/restore, one-command updates, new post creation and environment checks
-* Other core features: Article categories, directory, RSS subscription, text statistics, reading time
+* **Minimalist design**: Simple page design, mainly black and white with blue accents, supports dark mode, custom top-left logo
+* **Mobile adaptation**: Components are optimized for mobile, offering a smooth experience comparable to desktop browsers
+* **Rich Markdown syntax**: KaTeX, Typst (compiled to SVG at build time), Mermaid diagrams, Alert blocks, GitHub / NetEase Cloud Music cards, quote components, ruby annotations, collapsible sections, rainbow text, underline, new-tab links, encrypted blocks within body text, Expressive Code, etc.
+* **Local search**: Self-developed index, generated per language at build time, supports Chinese word segmentation, pinyin, and initials search; when there are no results, recommends posts by semantic similarity and jumps directly to the matched body paragraph; no external service required
+* **Internationalization (i18n)**: Supports language switching; currently supports Simplified Chinese and English
+* **Comment feature**: Supports local deployment and Cloudflare deployment; see [Backend](https://github.com/Motues/Momo-Backend) for details; supports seamless verification, custom emojis, and comment sorting and likes when the backend enables them.
+* **Private posts**: Body text is encrypted with AES-GCM; titles and excerpts are uniformly displayed externally as "Password required"; excluded from search, RSS, and sitemap; restored after unlocking
+* **Memos**: Optional `/memos/` page for casual one-entry-per-paragraph notes; the data source can switch from local Markdown (editable via CMS) to a self-hosted Memos instance; cards show date, word count, and reading time; long content automatically collapses
+* **Local CMS admin panel**: Start with `pnpm cms`; visually edit posts, live preview, and site configuration; includes a media library (image hosting upload, adjustable compression quality, content-based deduplication, queryable references) and batch operations on lists
+* **Command-line tool**: `pnpm momo` provides config backup/restore, one-click updates, new post creation, environment checks, etc.
+* Other basic features: post categories, image lightbox, table of contents, RSS subscription, word count, reading time, reading progress bar on post pages, archive page collapsible by year, etc.
 
 ## 🚀 Quick Start
 
-> Requirements: Node.js **>= 22** (24 LTS recommended; the local CMS needs **>= 22.18**) and [pnpm](https://pnpm.io/)
+> Environment requirements: Node.js **>= 24**, use [pnpm](https://pnpm.io/zh/) as the package manager
 
 1. Clone this project
     ```bash
     git clone https://github.com/Motues/Momo.git
     cd Momo
     ```
-2. Run `pnpm install` to install dependencies (use `npm install -g pnpm` to install `pnpm`)
+2. Run `pnpm install` to install dependencies (install `pnpm` with `npm install -g pnpm`)
 3. Run `pnpm dev` to start the development server
 
 ## 🔧 Configuration
 
-Refer to the [Configuration Guide](./config_en.md). For detailed information, visit [Momo](https://momo.motues.top/en/intro/config) and read the corresponding articles.
+Refer to the [Configuration Guide](./config_en.md). For more details, visit [Momo](https://momo.motues.top/en/blog/intro/config/) and read the corresponding article.
 
-Site information, theme switches, languages and the Cover text of each page are configured in `src/config.ts`; the `site` and `i18n` fields of `astro.config.mjs` read from that file automatically.
+## 📚 Updates
 
-## 📚 Updating
+Refer to the [Update Guide](./release_en.md). For more details, visit [Momo](https://momo.motues.top/en/blog/intro/release/).
 
-Refer to the [Update Guide](./release_en.md) for instructions on updating your project. Visit [Momo](https://momo.motues.top/en/intro/release) for detailed information.
+It is recommended to use the automated script for updates. Running `pnpm momo update` automatically performs "check GitHub Release → download new version source → back up → overwrite code → delete old files removed in the new version → install dependencies" and prompts for configuration files that need manual merging in this update.
 
-Run `pnpm momo update` to do it automatically: it checks the GitHub releases, downloads the new source, backs up, overwrites the code, deletes files the new version no longer ships and installs dependencies, then lists the config files that need manual merging. The **latest release** is what it compares against by default; to use code that has not been released yet, add `--commit <branch/tag/SHA>` (for example `pnpm momo update --commit main`) to sync a specific commit instead — it reads the remote file tree first and compares it with your local files one by one, so `--check` / `--dry-run` list the differences without downloading any archive. Your own posts and images (`src/content`, `src/assets`, `public`) and `src/config.ts` are always kept; deletion only covers files that existed in the previous template but were removed upstream (tracked in `.momo/manifest.json`, so files you added yourself are never touched — add `--no-delete` to keep them and only overwrite). Add `--dry-run` to preview the changes without writing anything. A slow or blocked GitHub needs no extra setup: it probes GitHub and a list of public mirrors in parallel and downloads through the fastest one, switching sources on timeouts or broken archives (`--mirror <prefix>` or `MOMO_MIRROR` pins your own, `--mirror direct` forces a direct connection).
+> The script compares against the **latest Release** by default; if you need to update to unreleased new code, you can sync to a specific commit by adding `--commit <branch/tag/SHA>` (e.g., `pnpm momo update --commit main` to update to the latest commit)
 
-## 🍃 Branch
+## 🍃 Branches
 
-Below are some branches that are maintained on an irregular basis; we cannot guarantee that they will remain in sync with the `main` branch.
+Below are some branches that are no longer maintained
 
-* `memos`: Implements the Memos card feature
-* `v5`: Version v5—no longer supported
+* `memos`: Implements the Memos card feature, now merged into the `main` branch
+* `v5`: Astro v5 version archive
 
 ## ⚡ Commands
 
-All commands below can be executed in the root directory
+All the following commands can be executed in the root directory
 
-| Command | Function |
+| Command | Purpose |
 | --- | --- |
 | `pnpm install` | Install dependencies |
-| `pnpm dev` | Start local server at `http://localhost:4321` |
-| `pnpm build` | Build release version to `./dist` (including the pagefind search index) |
-| `pnpm preview` | Preview built release version |
-| `pnpm astro ...` | Run `astro` commands, e.g., `astro add` |
-| `pnpm cms` | Start the local CMS at `http://localhost:5188` (run `pnpm install` first) |
-| `pnpm momo new [path]` | Create a new post; the path defaults to a date based one, e.g. `pnpm momo new docs/test` |
-| `pnpm momo backup` | Back up `src/config.ts` to `.backup/` (add `--config` for every config file, `--all` to also include posts and images) |
-| `pnpm momo restore [name]` | Restore from a backup (the latest one by default) |
-| `pnpm momo update` | Update the template code from the [GitHub releases](https://github.com/Motues/Momo/releases) and sync dependencies (the latest release by default, or a specific commit via `--commit <branch/tag/SHA>`; keeps your own posts and images, deletes files dropped by the new version; `--dry-run` previews the changes, `--no-delete` only overwrites, `--mirror` picks the download source) |
-| `pnpm momo clean` | Remove build output and caches (add `--all` to also remove `node_modules`) |
-| `pnpm momo doctor` | Check the environment, dependencies and project status |
-| `pnpm momo --help` | Show every momo command and option |
+| `pnpm dev` | Start the local server, running at `http://localhost:4321` |
+| `pnpm build` | Build the release version to the `./dist` directory |
+| `pnpm preview` | Preview the built release version |
+| `pnpm cms` | Start the local CMS admin panel, running at `http://localhost:5188` (run `pnpm install` first before initial use); it also detects and starts the blog dev server (`pnpm dev`) and automatically shuts it down on exit |
+| `pnpm momo ...` | Run the `momo` command, e.g. `pnpm momo update` |
 
 
 ## 📚 References
@@ -83,3 +72,7 @@ All commands below can be executed in the root directory
 * [Astro](https://astro.build/)
 * [Fuwari](https://github.com/saicaca/fuwari)
 * [Tyndall](https://github.com/moyuin-aka/tyndall-public)
+* [astro-koharu](https://github.com/cosZone/astro-koharu)
+* [Design System](https://flowersink.com/design)
+
+> Made with 💓 by Motues

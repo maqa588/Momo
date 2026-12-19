@@ -1,5 +1,4 @@
 // audit.js — pnpm momo audit：统计构建产物的首屏体积指标，用于优化前后对比
-// 只依赖 Node 内置模块；指标口径与 TODO.md 的「基线数据」一致
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
@@ -145,36 +144,62 @@ async function pickArticlePage(distDir) {
   return candidates[0].slice(distDir.length + 1).split('\\').join('/')
 }
 
-function showReport(report) {
-  const row = (label, value) => log.info(`${label.padEnd(26)}${c.bold(value)}`)
+async function pickPages(distDir) {
+  const wanted = [
+    'blog/intro/comment/index.html',
+    'blog/intro/config/index.html',
+    'about/index.html',
+    'index.html',
+  ]
+  const pages = []
+  for (const rel of wanted) {
+    if (!(await pathExists(join(distDir, ...rel.split('/'))))) continue
+    if (pages.includes(rel)) continue
+    pages.push(rel)
+  }
+  const article = await pickArticlePage(distDir)
+  if (article && !pages.includes(article)) pages.unshift(article)
+  return pages
+}
 
+function showReport(report) {
   log.title('构建产物审计')
-  log.dim(`  dist/ 共 ${formatBytes(report.distBytes)}`)
+  log.hint(`dist/ 共 ${formatBytes(report.distBytes)}`)
 
   for (const page of report.pages) {
     log.raw()
-    log.raw(`${c.cyan(page.path)}`)
-    row('  HTML 体积', formatBytes(page.htmlBytes))
-    row('  阻塞样式表', `${page.blockingCount} 个 / ${formatBytes(page.blockingBytes)}`)
-    row('  非阻塞样式表', `${page.deferredCount} 个 / ${formatBytes(page.deferredBytes)}`)
-    for (const sheet of page.stylesheets) {
-      const deferred = sheet.deferred ? c.yellow(' 非阻塞') : ''
-      log.info(
-        `    ${sheet.name.padEnd(30)}${formatBytes(sheet.bytes).padStart(9)}  @font-face ${String(sheet.fontFaces).padStart(3)}${deferred}`,
+    log.raw(c.bold(page.path))
+    log.table([
+      ['HTML 体积', c.bold(formatBytes(page.htmlBytes))],
+      ['阻塞样式表', `${page.blockingCount} 个 / ${formatBytes(page.blockingBytes)}`],
+      ['非阻塞样式表', `${page.deferredCount} 个 / ${formatBytes(page.deferredBytes)}`],
+      ['其中 @font-face', `${page.fontFaceCount} 条（阻塞部分 ${page.blockingFontFaces} 条）`],
+      ['外链 JS', `${page.scriptCount} 个 / ${formatBytes(page.scriptBytes)}`],
+      ['内联 <script>', `${page.inlineScripts} 个`],
+      ['transition-all', `${page.transitionAll} 处`],
+      ['backdrop 模糊', `${page.backdrop} 处`],
+    ])
+
+    if (page.stylesheets.length) {
+      log.table(
+        page.stylesheets.map((sheet) => [
+          c.gray(sheet.name),
+          formatBytes(sheet.bytes),
+          `@font-face ${sheet.fontFaces}`,
+          sheet.deferred ? c.yellow('非阻塞') : '',
+        ]),
+        { indent: 6, aligns: ['left', 'right', 'left', 'left'] },
       )
     }
-    row('  其中 @font-face', `${page.fontFaceCount} 条（阻塞部分 ${page.blockingFontFaces} 条）`)
-    row('  外链 JS', `${page.scriptCount} 个 / ${formatBytes(page.scriptBytes)}`)
-    row('  内联 <script>', `${page.inlineScripts} 个`)
-    row('  transition-all', `${page.transitionAll} 处`)
-    row('  backdrop 模糊', `${page.backdrop} 处`)
   }
 
   log.raw()
-  log.raw(`${c.cyan('全站资源')}`)
-  row('  dist 字体文件', `${report.fontFiles} 个 / ${formatBytes(report.fontBytes)}`)
-  row('  dist/_astro CSS', formatBytes(report.astroCssBytes))
-  row('  dist/_astro JS', formatBytes(report.astroJsBytes))
+  log.raw(c.bold('全站资源'))
+  log.table([
+    ['dist 字体文件', `${report.fontFiles} 个 / ${formatBytes(report.fontBytes)}`],
+    ['dist/_astro CSS', formatBytes(report.astroCssBytes)],
+    ['dist/_astro JS', formatBytes(report.astroJsBytes)],
+  ])
 }
 
 const SIZE_KEYS = /体积|CSS|JS|字节|HTML/
@@ -204,15 +229,15 @@ function flatten(data) {
 function compareWithBaseline(current, baseline) {
   const before = flatten(baseline)
   const after = flatten(current)
-  const width = Math.max(...Object.keys(after).map((key) => key.length)) + 2
 
   log.title('与基线对比')
+  const rows = []
   for (const [key, value] of Object.entries(after)) {
     const old = before[key]
     const sizeLike = SIZE_KEYS.test(key)
     const fmt = (n) => (sizeLike ? formatBytes(n) : String(n))
     if (old === undefined) {
-      log.info(`${key.padEnd(width)}${fmt(value).padStart(10)}${c.gray('   基线缺少该项')}`)
+      rows.push([key, fmt(value), c.gray('基线缺少该项'), ''])
       continue
     }
     const delta = value - old
@@ -221,10 +246,12 @@ function compareWithBaseline(current, baseline) {
       : delta < 0
         ? c.green(`-${fmt(Math.abs(delta))}`)
         : c.red(`+${fmt(Math.abs(delta))}`)
-    log.info(`${key.padEnd(width)}${fmt(value).padStart(10)}  ${c.gray(fmt(old).padStart(10))}  ${tag}`)
+    rows.push([key, fmt(value), c.gray(fmt(old)), tag])
   }
+  log.table(rows, { aligns: ['left', 'right', 'right', 'right'] })
+
   log.raw()
-  log.dim('  依次为：当前值 / 基线值 / 变化量（绿色为优化）')
+  log.hint('依次为：当前值 / 基线值 / 变化量（绿色为优化）')
 }
 
 export default {
@@ -247,7 +274,7 @@ export default {
 
     const articleRel = await pickArticlePage(distDir)
     const pages = []
-    for (const rel of [...(articleRel ? [articleRel] : []), 'index.html']) {
+    for (const rel of await pickPages(distDir)) {
       const page = await auditPage(rel, distDir)
       if (page) pages.push(page)
     }
@@ -261,11 +288,17 @@ export default {
 
     if (flags.save) {
       await writeJson(fromRoot(flags.save), result)
-      log.ok(`已写入基线：${flags.save}`)
+      // --json 时 stdout 只留 JSON，人读的提示改走 stderr，避免脚本 jq 解析失败
+      if (flags.json) console.error(`${c.green('✓')} 已写入基线：${flags.save}`)
+      else log.ok(`已写入基线：${flags.save}`)
     }
 
-    if (flags.json) log.raw(JSON.stringify(result, null, 2))
-    else showReport(result)
+    if (flags.json) {
+      log.raw(JSON.stringify(result, null, 2))
+      return
+    }
+
+    showReport(result)
 
     if (flags.compare) {
       const baseline = await readJson(fromRoot(flags.compare), null)

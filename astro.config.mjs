@@ -89,7 +89,8 @@ export default defineConfig({
     ignore: [
       /\.xml$/i, 
       /\.pdf$/i,
-      /^\/cms/, 
+      /^\/cms/,
+      /^\/lite/,
       'a[download]',
       '[data-no-swup]',
     ],

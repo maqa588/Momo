@@ -2,6 +2,14 @@
 import LiteLayout from "@/layouts/LiteLayout.astro";
 import { getBlogEntrySort } from "@/utils/content/contentUtils";
 import { siteConfig, profileConfig } from "@/config";
+import { getLocalImage } from "@utils/image/localImages";
+import { DEFAULT_AVATAR_URL } from "@utils/image/avatar";
+
+const rawAvatar = profileConfig.avatar?.trim() || "";
+const avatarUrl =
+  rawAvatar.startsWith("/") || /^https?:\/\//i.test(rawAvatar)
+    ? rawAvatar
+    : ((await getLocalImage(rawAvatar))?.src ?? DEFAULT_AVATAR_URL);
 
 const posts = await getBlogEntrySort("zh-cn");
 
@@ -26,7 +34,7 @@ posts.forEach(p => {
   <div class="well well-hero clearfix">
     <div class="pull-left" style="margin-right: 20px;">
       <img
-        src="/assets/Motues.jpg"
+        src={avatarUrl}
         alt={profileConfig.name}
         width="80"
         height="80"
@@ -69,9 +77,9 @@ posts.forEach(p => {
               </a>
             </h4>
             <div class="post-meta">
-              <span>📅 {formatDate(post.data.pubDate)}</span>
+              <span><i class="lite-icon-calendar" aria-hidden="true"></i>{formatDate(post.data.pubDate)}</span>
               {post.data.category && (
-                <span>🏷️ <a href={`/lite/archives/#${post.data.category}`} class="muted">{post.data.category}</a></span>
+                <span><i class="lite-icon-tag" aria-hidden="true"></i><a href={`/lite/archives/#${post.data.category}`} class="muted">{post.data.category}</a></span>
               )}
             </div>
             {post.data.description && (

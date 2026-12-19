@@ -1,7 +1,16 @@
 ---
 import LiteLayout from "@/layouts/LiteLayout.astro";
+import { profileConfig } from "@/config";
 import { getSpec } from "@/utils/content/contentUtils";
+import { getLocalImage } from "@utils/image/localImages";
+import { DEFAULT_AVATAR_URL } from "@utils/image/avatar";
 import { render } from "astro:content";
+
+const rawAvatar = profileConfig.avatar?.trim() || "";
+const avatarUrl =
+  rawAvatar.startsWith("/") || /^https?:\/\//i.test(rawAvatar)
+    ? rawAvatar
+    : ((await getLocalImage(rawAvatar))?.src ?? DEFAULT_AVATAR_URL);
 
 const aboutPost = await getSpec("zh-cn", "about");
 let ContentComponent = null;
@@ -9,20 +18,94 @@ if (aboutPost) {
   const { Content } = await render(aboutPost);
   ContentComponent = Content;
 }
+
+const socialLinks = [
+  {
+    name: "X",
+    url: "https://x.com/MaqaChina",
+    icon: "https://abs.twimg.com/favicons/twitter.3.ico",
+    fallback: "https://www.google.com/s2/favicons?domain=x.com&sz=32",
+  },
+  {
+    name: "GitHub",
+    url: "https://github.com/maqa588",
+    icon: "https://github.com/favicon.ico",
+    fallback: "https://www.google.com/s2/favicons?domain=github.com&sz=32",
+  },
+  {
+    name: "Bilibili",
+    url: "https://space.bilibili.com/1987122330",
+    icon: "https://www.bilibili.com/favicon.ico",
+    fallback: "https://www.google.com/s2/favicons?domain=bilibili.com&sz=32",
+  },
+  {
+    name: "AcFun",
+    url: "https://www.acfun.cn/u/12988332",
+    icon: "https://www.acfun.cn/favicon.ico",
+    fallback: "https://www.google.com/s2/favicons?domain=acfun.cn&sz=32",
+  },
+  {
+    name: "niconico",
+    url: "https://www.nicovideo.jp/user/130402535",
+    icon: "https://www.nicovideo.jp/favicon.ico",
+    fallback: "https://www.google.com/s2/favicons?domain=nicovideo.jp&sz=32",
+  },
+];
 ---
 
-<LiteLayout title="关于" description="关于本站与博主" activeNav="about">
+<LiteLayout title="关于" description="关于博主与本站" activeNav="about">
   <!-- Breadcrumb -->
   <ul class="breadcrumb">
-    <li><a href="/lite/">首页</a> <span class="divider">/</span></li>
+    <li><a href="/lite/" data-no-swup>首页</a> <span class="divider">/</span></li>
     <li class="active">关于</li>
   </ul>
 
   <article class="well" style="padding: 25px 30px;">
-    <h2 style="margin-top: 0;">关于本站</h2>
+    <div class="clearfix" style="margin-bottom: 18px; padding-bottom: 16px; border-bottom: 1px solid #e2ded4;">
+      <div class="pull-left" style="margin-right: 18px;">
+        <img
+          src={avatarUrl}
+          alt={profileConfig.name}
+          width="72"
+          height="72"
+          class="img-polaroid img-rounded"
+          style="display: block;"
+        />
+      </div>
+      <div>
+        <h2 style="margin-top: 0; margin-bottom: 6px; border-bottom: none; padding-bottom: 0;">
+          天依无缝QAQ <small>:: {profileConfig.name}</small>
+        </h2>
+        <p class="muted" style="margin: 0; font-size: 13px;">
+          愿公平与博爱永世不灭，用冰冷的理性温暖世界。
+        </p>
+        <div class="lite-social-list">
+          {socialLinks.map((item) => (
+            <a
+              href={item.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn btn-small lite-social-btn"
+            >
+              <img
+                src={item.icon}
+                alt=""
+                width="14"
+                height="14"
+                data-fb={item.fallback}
+                onerror="if(!this.getAttribute('data-tried')){this.setAttribute('data-tried','1');this.src=this.getAttribute('data-fb');}else{this.onerror=null;this.style.display='none';}"
+                class="lite-social-icon"
+              />
+              {item.name}
+            </a>
+          ))}
+        </div>
+      </div>
+    </div>
+
     <div class="post-content">
       {ContentComponent ? <ContentComponent /> : (
-        <p>一个极简的个人博客，愿公平与博爱永世不灭，用冰冷的理性温暖世界。</p>
+        <p>愿公平与博爱永世不灭，用冰冷的理性温暖世界。</p>
       )}
     </div>
   </article>

@@ -50,9 +50,9 @@ function formatDate(date: Date) {
         {entry.data.title}
       </h1>
       <div class="post-meta" style="font-size: 13px;">
-        <span>📅 发布于：{formatDate(entry.data.pubDate)}</span>
+        <span><i class="lite-icon-calendar" aria-hidden="true"></i>发布于：{formatDate(entry.data.pubDate)}</span>
         {entry.data.category && (
-          <span>🏷️ 分类：<a href={`/lite/archives/#${entry.data.category}`}>{entry.data.category}</a></span>
+          <span><i class="lite-icon-tag" aria-hidden="true"></i>分类：<a href={`/lite/archives/#${entry.data.category}`}>{entry.data.category}</a></span>
         )}
       </div>
       {entry.data.description && (

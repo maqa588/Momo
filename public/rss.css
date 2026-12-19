@@ -8,13 +8,13 @@
  * ========================================================================== */
 
 rss {
-  --bg: #fbfbfb;
+  --bg: #f9f6f0;
   --surface: #ffffff;
   --text: #000000;
   --muted: #4c4c4c;
   --faint: #6e6e6e;
-  --border: #d6d6d6;
-  --link: #10558c;
+  --border: #e2ded4;
+  --link: #003b6e;
   /* 标题的西文用 Times New Roman：XML 视图加载不到站内自托管的 EB Garamond，
      机器上装了思源宋体时拉丁字会落到它的西文字形（等宽、笔画均匀），标题里中英混排就发飘；
      把西文字体写在最前面，中文再按顺序回落到宋体。正文沿用站点正文的字体顺序，和博客一致。 */
@@ -33,12 +33,12 @@ rss {
 
 @media (prefers-color-scheme: dark) {
   rss {
-    --bg: #0a0a0a;
-    --surface: #141414;
-    --text: #ffffff;
-    --muted: #b5b5b5;
-    --faint: #8a8a8a;
-    --border: #3d3d3d;
+    --bg: #000000;
+    --surface: #111110;
+    --text: #f9f6f0;
+    --muted: #a3a399;
+    --faint: #78786f;
+    --border: #2c2c27;
     --link: #57ace7;
   }
 }

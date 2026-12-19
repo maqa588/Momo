@@ -189,6 +189,15 @@ pre code {
     width: 100%;
     margin-left: 0;
   }
+  .navbar .nav.pull-right {
+    float: none;
+    clear: both;
+    padding-bottom: 6px;
+  }
+  .navbar .navbar-search-trigger {
+    width: auto;
+    margin: 4px 8px 4px 0;
+  }
 }
 
 /* Top Warning Notice / Switch Banner */
@@ -206,15 +215,15 @@ pre code {
   text-decoration: underline;
 }
 
-/* Navbar (Classic bag-xml / Bootstrap 2 Inverse) */
+/* Navbar (Classic bag-xml.com / Bootstrap 2 Inverse full-width bar) */
 .navbar {
+  width: 100%;
   margin-bottom: 20px;
   overflow: visible;
 }
 .navbar-inner {
   min-height: 42px;
-  padding-left: 20px;
-  padding-right: 20px;
+  padding: 0;
   background-color: #1b1b1b;
   background-image: -moz-linear-gradient(top, #252525, #111111);
   background-image: -webkit-gradient(linear, 0 0, 0 100%, from(#252525), to(#111111));
@@ -222,10 +231,13 @@ pre code {
   background-image: -o-linear-gradient(top, #252525, #111111);
   background-image: linear-gradient(to bottom, #252525, #111111);
   background-repeat: repeat-x;
-  border: 1px solid #101010;
-  -webkit-border-radius: 4px;
-  -moz-border-radius: 4px;
-  border-radius: 4px;
+  border-top: 1px solid #101010;
+  border-bottom: 1px solid #101010;
+  border-left: 0;
+  border-right: 0;
+  -webkit-border-radius: 0;
+  -moz-border-radius: 0;
+  border-radius: 0;
   -webkit-box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
   -moz-box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
@@ -284,6 +296,32 @@ pre code {
 .navbar .nav.pull-right {
   float: right;
   margin-right: 0;
+}
+/* Classic Bootstrap 2 inverse navbar search trigger */
+.navbar .nav > li > a.navbar-search-trigger {
+  width: 148px;
+  margin: 7px 10px 0 0;
+  padding: 4px 10px;
+  font-size: 12px;
+  line-height: 18px;
+  color: #cccccc;
+  background-color: #333333;
+  border: 1px solid #111111;
+  -webkit-border-radius: 14px;
+  -moz-border-radius: 14px;
+  border-radius: 14px;
+  -webkit-box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 0 rgba(255, 255, 255, 0.08);
+  -moz-box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 0 rgba(255, 255, 255, 0.08);
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.4);
+}
+.navbar .nav > li > a.navbar-search-trigger:hover,
+.navbar .nav > li > a.navbar-search-trigger:focus,
+.navbar .nav > li > a.navbar-search-trigger.active {
+  color: #ffffff;
+  background-color: #444444;
+  border-color: #080808;
+  text-decoration: none;
 }
 
 /* Well (Card Container) */
@@ -514,6 +552,181 @@ pre code {
 .post-content table th {
   font-weight: bold;
   background-color: #f4efe6;
+}
+.post-content .newtab-icon {
+  width: 12px;
+  height: 12px;
+  display: inline-block;
+  *display: none;
+  vertical-align: -1px;
+  margin-left: 2px;
+}
+.post-content .quote {
+  padding: 10px 16px;
+  margin: 0 0 18px;
+  border-left: 4px solid #003b6e;
+  background-color: #f4efe6;
+  color: #333333;
+  font-style: italic;
+}
+.post-content figure {
+  margin: 15px 0;
+  text-align: center;
+}
+.post-content figcaption {
+  font-size: 12px;
+  color: #777777;
+  margin-top: 4px;
+}
+
+/* IE8-safe Bootstrap 2 style monochrome sprite icons */
+[class^="lite-icon-"],
+[class*=" lite-icon-"] {
+  display: inline-block;
+  *display: inline;
+  *zoom: 1;
+  width: 14px;
+  height: 14px;
+  margin-right: 4px;
+  vertical-align: -2px;
+  background-image: url("/lite/img/icons.png");
+  background-repeat: no-repeat;
+  line-height: 14px;
+}
+.lite-icon-info         { background-position: 0 0; }
+.lite-icon-desktop      { background-position: -14px 0; }
+.lite-icon-calendar     { background-position: -28px 0; }
+.lite-icon-tag          { background-position: -42px 0; }
+.lite-icon-link         { background-position: -56px 0; }
+.lite-icon-rss          { background-position: -70px 0; }
+.lite-icon-search       { background-position: -84px 0; }
+.lite-icon-rss-light    { background-position: -70px -14px; }
+.lite-icon-search-light { background-position: -84px -14px; }
+
+/* Lite Search Page (IE8 / Bootstrap 2 style) */
+.lite-search-form {
+  margin: 14px 0 12px;
+}
+.lite-search-input {
+  width: 72%;
+  max-width: 460px;
+  height: 32px;
+  line-height: 20px;
+  padding: 5px 10px;
+  margin-right: 8px;
+  font-size: 14px;
+  font-family: inherit;
+  color: #222222;
+  background-color: #ffffff;
+  border: 1px solid #cccccc;
+  -webkit-border-radius: 3px;
+  -moz-border-radius: 3px;
+  border-radius: 3px;
+  -webkit-box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.08);
+  -moz-box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.08);
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.08);
+  vertical-align: middle;
+}
+.lite-search-input:focus {
+  border-color: #003b6e;
+  outline: 0;
+}
+.lite-search-status {
+  margin: 10px 0 16px;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: #555555;
+  background-color: #f4efe6;
+  border: 1px solid #ded8cb;
+  -webkit-border-radius: 3px;
+  -moz-border-radius: 3px;
+  border-radius: 3px;
+}
+.lite-search-group {
+  border-bottom: 1px dotted #dcd6c8;
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+}
+.lite-search-group:last-child {
+  border-bottom: none;
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+.lite-search-group-title {
+  margin: 0 0 6px;
+  font-size: 16px;
+  line-height: 24px;
+}
+.lite-search-item {
+  margin: 6px 0 8px 12px;
+  padding-left: 10px;
+  border-left: 2px solid #e2ded4;
+}
+.lite-search-trail {
+  font-size: 12px;
+  color: #666666;
+  margin-bottom: 2px;
+}
+.lite-search-snippet {
+  display: block;
+  color: #333333;
+  font-size: 13px;
+  line-height: 20px;
+  text-decoration: none;
+}
+.lite-search-snippet:hover {
+  color: #003b6e;
+  text-decoration: underline;
+}
+.search-hit {
+  background-color: #fff0a8;
+  color: #000000;
+  font-weight: bold;
+  padding: 0 2px;
+}
+.lite-search-empty {
+  padding: 12px 0 6px;
+  color: #555555;
+}
+.lite-search-recent {
+  margin: 12px 0 0;
+  padding: 12px 15px;
+  background-color: #f4efe6;
+  border: 1px solid #ded8cb;
+  -webkit-border-radius: 3px;
+  -moz-border-radius: 3px;
+  border-radius: 3px;
+}
+.lite-search-recent h4 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.lite-search-recent ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.lite-search-recent li {
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+
+/* IE8-safe social link buttons for Lite About page */
+.lite-social-list {
+  margin-top: 10px;
+}
+.lite-social-btn {
+  display: inline-block;
+  *display: inline;
+  *zoom: 1;
+  margin: 0 6px 6px 0;
+  vertical-align: middle;
+}
+.lite-social-icon {
+  width: 14px;
+  height: 14px;
+  margin-right: 4px;
+  vertical-align: -2px;
+  border: 0;
 }
 
 /* Pagination / Post Navigation */

@@ -1,0 +1,44 @@
+---
+import LiteLayout from "@/layouts/LiteLayout.astro";
+---
+
+<LiteLayout title="站内搜索" description="支持中文、英文、拼音全拼与首字母检索" activeNav="search">
+  <!-- Breadcrumb -->
+  <ul class="breadcrumb">
+    <li><a href="/lite/" data-no-swup>首页</a> <span class="divider">/</span></li>
+    <li class="active">站内搜索</li>
+  </ul>
+
+  <div class="well">
+    <h2 style="margin-top: 0;">
+      <i class="lite-icon-search" aria-hidden="true"></i>站内搜索
+      <small>:: 中文 / 英文 / 拼音 / 首字母</small>
+    </h2>
+    <p class="muted" style="font-size: 13px; margin-bottom: 10px;">
+      复用主站构建期生成的静态索引，无需第三方服务。支持直接输入汉字、英文词缀、拼音全拼或首字母缩写。
+    </p>
+
+    <form id="lite-search-form" class="lite-search-form" action="/lite/search/" method="get" data-no-swup>
+      <input
+        id="lite-search-input"
+        name="q"
+        type="text"
+        class="lite-search-input"
+        autocomplete="off"
+        placeholder="输入关键词、拼音或首字母..."
+      />
+      <button type="submit" class="btn btn-primary">搜索</button>
+    </form>
+
+    <div id="lite-search-status" class="lite-search-status">正在准备搜索引擎...</div>
+    <div id="lite-search-results"></div>
+
+    <noscript>
+      <div class="lite-search-empty">
+        当前浏览器未启用 JavaScript，无法运行本地搜索。请前往 <a href="/lite/archives/">文章归档</a> 按时间线与分类浏览。
+      </div>
+    </noscript>
+  </div>
+
+  <script src="/lite/js/search.js" is:inline></script>
+</LiteLayout>

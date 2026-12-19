@@ -7,9 +7,11 @@ import FabMenu from '@components/control/FabMenu.astro'
 import { getSpec } from '@utils/content/contentUtils'
 import { absoluteUrl, normalizePath, profilePageJsonLd } from '@utils/site/seo'
 
-import { siteConfig } from '@/config'
+import { siteConfig, profileConfig } from '@/config'
+import { getLocalImage } from '@utils/image/localImages'
+import { DEFAULT_AVATAR_URL } from '@utils/image/avatar'
 import i18nit from '@i18n/translation'
-import { getEntry, render } from 'astro:content'
+import { render } from 'astro:content'
 import { i18n } from "astro:config/client";
 
 export async function getStaticPaths() {
@@ -32,6 +34,56 @@ const pageDescription = `${t("cover.title.about")} - ${t("cover.subTitle.about")
 const pageUrl = absoluteUrl(normalizePath(Astro.url.pathname));
 // 关于页的结构化数据：ProfilePage + Person（站点主人）
 const structuredData = profilePageJsonLd({ url: pageUrl, lang: currentLang, description: pageDescription });
+
+// 头像动态读取 profileConfig.avatar，缺失时回退到默认头像
+const rawAvatar = profileConfig.avatar?.trim() || '';
+const avatarUrl =
+    rawAvatar.startsWith('/') || /^https?:\/\//i.test(rawAvatar)
+        ? rawAvatar
+        : ((await getLocalImage(rawAvatar))?.src ?? DEFAULT_AVATAR_URL);
+
+const bioMotto = currentLang === 'en'
+    ? 'Let justice and empathy prevail; let cold logic warm the world.'
+    : '愿公平与博爱永世不灭，用冰冷的理性温暖世界。';
+
+// 站点 logo 访问时直接拉取对应站点实时 favicon，失败时回退至 Google Favicon 再到内置地球图标
+const FALLBACK_SITE_ICON =
+    'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNjQ3NDhiIiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PGNpcmNsZSBjeD0iMTIiIGN5PSIxMiIgcj0iMTAiLz48cGF0aCBkPSJNMiAxMmgyME0xMiAyYTE1LjMgMTUuMyAwIDAgMS00IDEwIDE1LjMgMTUuMyAwIDAgMSA0IDEwIDE1LjMgMTUuMyAwIDAgMS00LTEwIDE1LjMgMTUuMyAwIDAgMS00LTEwIi8+PC9zdmc+';
+
+const socialLinks = [
+    {
+        name: 'X',
+        url: 'https://x.com/MaqaChina',
+        icon: 'https://abs.twimg.com/favicons/twitter.3.ico',
+        fallback: 'https://www.google.com/s2/favicons?domain=x.com&sz=64',
+    },
+    {
+        name: 'GitHub',
+        url: 'https://github.com/maqa588',
+        icon: 'https://github.com/favicon.ico',
+        fallback: 'https://www.google.com/s2/favicons?domain=github.com&sz=64',
+    },
+    {
+        name: 'Bilibili',
+        url: 'https://space.bilibili.com/1987122330',
+        icon: 'https://www.bilibili.com/favicon.ico',
+        fallback: 'https://www.google.com/s2/favicons?domain=bilibili.com&sz=64',
+    },
+    {
+        name: 'AcFun',
+        url: 'https://www.acfun.cn/u/12988332',
+        icon: 'https://www.acfun.cn/favicon.ico',
+        fallback: 'https://www.google.com/s2/favicons?domain=acfun.cn&sz=64',
+    },
+    {
+        name: 'niconico',
+        url: 'https://www.nicovideo.jp/user/130402535',
+        icon: 'https://www.nicovideo.jp/favicon.ico',
+        fallback: 'https://www.google.com/s2/favicons?domain=nicovideo.jp&sz=64',
+    },
+];
+
+const revealAttrs = siteConfig.theme.AOS ? { 'data-reveal': 'pop' } : {};
 ---
 
 <MainPageLayout
@@ -44,6 +96,50 @@ const structuredData = profilePageJsonLd({ url: pageUrl, lang: currentLang, desc
 >
     <div class="mx-auto w-full max-w-[var(--page-width)]">
         <Cover title={t("cover.title.about")} subTitle={t("cover.subTitle.about")}/>
+        <div {...revealAttrs} class="mb-8">
+            <section class="momo-card p-6 flex flex-col sm:flex-row items-center sm:items-start gap-5 text-[var(--text-color)]">
+                <img
+                    src={avatarUrl}
+                    alt={profileConfig.name}
+                    width="80"
+                    height="80"
+                    loading="eager"
+                    decoding="async"
+                    onerror={`this.onerror=null;this.src='${DEFAULT_AVATAR_URL}'`}
+                    class="w-20 h-20 rounded-full object-cover border border-[var(--border-color)] flex-shrink-0"
+                />
+                <div class="flex-1 min-w-0 text-center sm:text-left">
+                    <h2 class="text-xl font-bold tracking-tight">{profileConfig.name}</h2>
+                    <p class="mt-1.5 text-sm text-[var(--text-color-70)] leading-relaxed">{bioMotto}</p>
+                    <div class="mt-4 flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                        {socialLinks.map((item) => (
+                            <a
+                                href={item.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="inline-flex items-center gap-2 px-3 py-1.5 rounded-[var(--momo-radius-md)] border border-[var(--border-color)] bg-[var(--surface-color)] text-sm text-[var(--text-color)] hover:bg-[var(--surface-color-hover)] hover:border-[var(--border-color-strong)] hover:text-[var(--link-color)] active:bg-[var(--surface-color-hover)] transition-colors duration-[var(--momo-t-fast)]"
+                            >
+                                <span class="inline-flex items-center justify-center w-5 h-5 rounded-[var(--momo-radius-xs)] bg-white/95 shrink-0">
+                                    <img
+                                        src={item.icon}
+                                        alt=""
+                                        width="16"
+                                        height="16"
+                                        loading="lazy"
+                                        decoding="async"
+                                        referrerpolicy="no-referrer"
+                                        data-fallback={item.fallback}
+                                        onerror={`if(!this.dataset.triedFallback){this.dataset.triedFallback='1';this.src=this.dataset.fallback;}else{this.onerror=null;this.src='${FALLBACK_SITE_ICON}';}`}
+                                        class="w-4 h-4 object-contain"
+                                    />
+                                </span>
+                                <span>{item.name}</span>
+                            </a>
+                        ))}
+                    </div>
+                </div>
+            </section>
+        </div>
         <Markdown class="mb-6 markdown-content" images={remarkPluginFrontmatter.hasImage === true}>
             <Content />
         </Markdown>

@@ -151,7 +151,13 @@ const photoCoverOn = photoCoverEnabled();
     <script is:inline data-swup-ignore-script>
         (function() {
             try {
-                if (location.search.indexOf("force=desktop") !== -1) return;
+                if (location.search.indexOf("force=desktop") !== -1) {
+                    try { sessionStorage.setItem("force_desktop", "1"); } catch (err) {}
+                    return;
+                }
+                try {
+                    if (sessionStorage.getItem("force_desktop") === "1") return;
+                } catch (err) {}
                 var isModern = typeof window.CSSLayerBlockRule !== "undefined";
                 if (!isModern) {
                     var p = location.pathname || "/";

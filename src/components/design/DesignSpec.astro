@@ -6,9 +6,17 @@ import { Icon } from 'astro-icon/components';
 import { render } from 'astro:content';
 import { getSpec, getBlogEntrySort } from '@utils/content/contentUtils';
 import { blogCoverUrl } from '@utils/site/urlUtils';
+import { profileConfig } from '@/config';
+import { getLocalImage } from '@utils/image/localImages';
+import { DEFAULT_AVATAR_URL } from '@utils/image/avatar';
 import tokensCss from '@styles/variables.css?raw';
-import avatarSrc from '@assets/Motues.jpg';
 import '@styles/design.css';
+
+const rawAvatar = profileConfig.avatar?.trim() || '';
+const avatarUrl =
+  rawAvatar.startsWith('/') || /^https?:\/\//i.test(rawAvatar)
+    ? rawAvatar
+    : ((await getLocalImage(rawAvatar))?.src ?? DEFAULT_AVATAR_URL);
 
 interface Props {
   lang?: 'zh' | 'en';
@@ -941,7 +949,7 @@ const structureRows = t.structure.rows as unknown as string[][];
                 aria-label={t.cards.friend}
               >
                 <div class="flex items-center min-w-0">
-                  <img src={avatarSrc.src} alt="" class="w-16 h-16 rounded-full object-cover mr-4 flex-shrink-0" />
+                  <img src={avatarUrl} alt="" class="w-16 h-16 rounded-full object-cover mr-4 flex-shrink-0" />
                   <div class="min-w-0">
                     <h4 class="font-bold text-lg truncate transition-colors duration-300 group-hover:text-[var(--link-color)] group-active:text-[var(--link-color)]">Momo</h4>
                     <p class="text-[var(--text-color-70)] text-sm truncate">{t.cards.friendDesc}</p>
@@ -1094,7 +1102,7 @@ const structureRows = t.structure.rows as unknown as string[][];
           <div class="ds-comment-demo">
             <!-- 评论条目：与 CommentItem.svelte 同结构（40px 头像 + 昵称 / 时间 + 正文 + 回复） -->
             <div class="flex gap-2 md:gap-3 w-full max-w-full">
-              <img src={avatarSrc.src} alt="" class="w-10 h-10 rounded-full object-cover shrink-0" />
+              <img src={avatarUrl} alt="" class="w-10 h-10 rounded-full object-cover shrink-0" />
               <div class="flex-1 min-w-0">
                 <div class="flex items-center flex-wrap gap-x-2 gap-y-1">
                   <span class="font-semibold text-[var(--text-color)]">{t.comments.name}</span>

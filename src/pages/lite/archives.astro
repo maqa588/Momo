@@ -55,7 +55,7 @@ const sortedYears = Object.keys(postsByYear).sort((a, b) => Number(b) - Number(a
         {sortedYears.map(year => (
           <div style="margin-bottom: 25px;">
             <h3 style="border-bottom: 1px dotted #ded8cb; padding-bottom: 6px;">
-              📅 {year} 年 <small>({postsByYear[year].length} 篇)</small>
+              <i class="lite-icon-calendar" aria-hidden="true"></i>{year} 年 <small>({postsByYear[year].length} 篇)</small>
             </h3>
             <ul style="list-style: none; padding-left: 5px; margin: 0;">
               {postsByYear[year].map(post => (
@@ -88,7 +88,7 @@ const sortedYears = Object.keys(postsByYear).sort((a, b) => Number(b) - Number(a
         {Object.entries(postsByCategory).map(([cat, catPosts]) => (
           <div style="margin-bottom: 15px;" id={cat}>
             <div style="font-weight: bold; margin-bottom: 5px;">
-              🏷️ {cat} <span class="badge pull-right">{catPosts.length}</span>
+              <i class="lite-icon-tag" aria-hidden="true"></i>{cat} <span class="badge pull-right">{catPosts.length}</span>
             </div>
             <ul style="list-style: none; padding-left: 10px; margin: 0 0 10px 0; font-size: 13px;">
               {catPosts.map(p => (

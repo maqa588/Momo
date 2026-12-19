@@ -23,8 +23,8 @@ export const siteConfig: SiteConfig = {
     // `image` is relative to /public when it starts with '/', otherwise relative to /src (e.g. assets/logo.svg);
     // png / jpg / webp / gif / ico / svg all work, and an SVG is inlined so `fill="currentColor"` follows the theme.
     logo: {
-        enable: false,
-        image: "/logo.svg",
+        enable: true,
+        image: "/favicon/favicon.svg",
         text: false,
     },
 
@@ -95,7 +95,7 @@ export const siteConfig: SiteConfig = {
 }
 
 export const profileConfig: ProfileConfig = {
-    avatar: "assets/Motues.jpg", // Relative to /src; '/'-prefixed = /public
+    avatar: "assets/tianyi.jpeg", // Relative to /src; '/'-prefixed = /public
     name: "Spencer Maqa", // Author name, used in the footer
     description: "Stay Hungry, Stay Foolish", // Used in SEO
     indexPage: "https://www.maqa.top", // Homepage, used in the footer and SEO
@@ -125,7 +125,7 @@ export const i18nConfig: I18nConfig = {
                 subTitle: {
                     home: "愿公平与博爱永世不灭，用冰冷的理性温暖世界。",
                     archive: "共 {count} 篇文章", // {count} will be replaced with the total number of articles
-                    about: "一个极简的Blog模板",
+                    about: "关于博主与本站",
                     friends: "有趣的灵魂",
                     memos: "记录生活的点点滴滴",
                     strophe: "专为 Apple 平台打造的高性能、专业级字幕制作工具。",
@@ -145,7 +145,7 @@ export const i18nConfig: I18nConfig = {
                 subTitle: {
                     home: "Let justice and empathy prevail; let cold logic warm the world.",
                     archive: "Total of {count} articles",
-                    about: "A minimalist blog template",
+                    about: "About the Author & This Site",
                     friends: "Interesting Souls",
                     memos: "Capturing the little moments of life",
                     strophe: "A high-performance, professional-grade subtitle authoring tool built natively for Apple platforms.",

@@ -1,6 +1,6 @@
 /**
  * RSS 订阅源的共用生成逻辑：每个语言一个 feed（`/rss.xml`、`/<lang>/rss.xml`）。
- * 条目用 `content:encoded` 输出全文，站内链接与图片改写成绝对地址。
+ * 条目用 `content:encoded` 输出经过降级与清理的全文，提升各家 RSS 阅读器的兼容性。
  * 浏览器里用 XML + CSS 展示（public/rss.css）。
  */
 import { getRssString } from '@astrojs/rss';
@@ -8,23 +8,14 @@ import { render } from 'astro:content';
 import { experimental_AstroContainer as AstroContainer } from 'astro/container';
 import type { APIContext } from 'astro';
 import { getBlogEntrySort } from './contentUtils';
+import { extractPlainExcerpt, transformRssHtml } from './rssHtml';
 import { profileConfig, siteConfig } from '@/config';
 import { getSiteTitle } from '@utils/site/siteTitle';
-import { absoluteUrl, bcp47, siteDescription } from '@utils/site/seo';
+import { absoluteUrl, bcp47, coverShareImage, siteDescription } from '@utils/site/seo';
 import { blogPostUrl } from '@utils/site/urlUtils';
 
 /** 单个 feed 最多收录多少篇（只影响 XML 体积，全文很长） */
 const MAX_ITEMS = 20;
-
-/**
- * 正文内加密块（`:::encrypt`）：feed 里既不放锁条也不放密文 / 密码，换成一句提示。
- * 链接指向文章页，解锁逻辑只在那里。
- */
-const ENCRYPT_BLOCK = /<momo-encrypt\b[\s\S]*?<\/momo-encrypt>/gi;
-const ENCRYPTED_NOTE: Record<string, string> = {
-    'zh-cn': '🔒 此处内容已加密，请到文章页解锁查看。',
-    en: '🔒 This section is encrypted. Open the post to unlock it.',
-};
 
 /** 订阅源在浏览器里打开时的样式表：public/rss.css（跟站点一起部署） */
 const STYLESHEET = `${import.meta.env.BASE_URL.replace(/\/+$/, '')}/rss.css`;
@@ -34,40 +25,45 @@ function withStylesheet(xml: string): string {
     return /^<\?xml[^>]*\?>/.test(xml) ? xml.replace(/^<\?xml[^>]*\?>/, (decl) => decl + pi) : pi + xml;
 }
 
-/** 把正文 HTML 里的站内相对地址改成绝对地址，并清掉内联 <script> 与 data-search-* 属性 */
-function absolutizeHtml(html: string, base: string): string {
-    return html
-        .replace(/<script\b[\s\S]*?<\/script>/gi, '')
-        .replace(/\sdata-search-(?:anchor|heading)(?:="")?/g, '')
-        .replace(/\s(src|href)="([^"]*)"/g, (match, attr: string, value: string) => {
-            if (!value || /^(https?:|data:|mailto:|tel:|#)/i.test(value)) return match;
-            try {
-                return ` ${attr}="${new URL(value, base).href}"`;
-            } catch {
-                return match;
-            }
-        })
-        .replace(/\ssrcset="([^"]*)"/g, (_match, set: string) => {
-            const entries = set
-                .split(',')
-                .map((entry) => entry.trim())
-                .filter(Boolean)
-                .map((entry) => {
-                    const [url, ...descriptor] = entry.split(/\s+/);
-                    try {
-                        return [new URL(url, base).href, ...descriptor].join(' ');
-                    } catch {
-                        return entry;
-                    }
-                });
-            return ` srcset="${entries.join(', ')}"`;
-        });
+function escapeAttr(text: string): string {
+    return text
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
 }
 
-function stripSiteStyles(html: string): string {
-    return html
-        .replace(/<link\b[^>]*\brel\s*=\s*(?:"stylesheet"|'stylesheet'|stylesheet)[^>]*>/gi, '')
-        .replace(/(<svg\b[\s\S]*?<\/svg>)|(\sstyle\s*=\s*(?:"[^"]*"|'[^']*'))/gi, (_match, svg?: string) => svg ?? '');
+function escapeXml(text: string): string {
+    return text
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&apos;');
+}
+
+/** 抽出封面原图文件名 stem（用于判断正文里是否已包含同一张图，避免重复前置封面） */
+function imageStem(imagePath: string): string {
+    if (!imagePath) return '';
+    const base = imagePath.split('?')[0].split('#')[0].split('/').pop() ?? '';
+    return base.replace(/\.[^.]+$/, '').toLowerCase();
+}
+
+function bodyAlreadyHasCover(html: string, imagePath: string): boolean {
+    const stem = imageStem(imagePath);
+    if (!stem) return false;
+    // Astro 产物文件名通常是 `<stem>.<hash>.<ext>` 或 `<stem>.<hash>_<id>.<ext>`
+    const imgTags = html.match(/<img\b[^>]*\bsrc="([^"]+)"[^>]*>/gi) ?? [];
+    for (const tag of imgTags) {
+        const m = tag.match(/\bsrc="([^"]+)"/i);
+        const src = (m?.[1] ?? '').toLowerCase();
+        if (!src) continue;
+        const file = src.split('?')[0].split('#')[0].split('/').pop() ?? '';
+        if (file === `${stem}.` || file.startsWith(`${stem}.`) || file.startsWith(`${stem}_`)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 export async function buildFeed(context: APIContext, lang: string) {
@@ -76,32 +72,61 @@ export async function buildFeed(context: APIContext, lang: string) {
         .filter((post) => !post.data.password)
         .slice(0, MAX_ITEMS);
     const container = await AstroContainer.create();
+    const isEn = lang === 'en';
 
     const items = [];
     for (const post of posts) {
         const link = blogPostUrl(lang, post.id);
         const pageUrl = absoluteUrl(link);
+        const liteUrl = absoluteUrl(`/lite/blog/${post.id}/`);
+        const coverUrl = post.data.image ? await coverShareImage(post.data.image, post.id) : '';
 
-        let content = '';
+        let bodyHtml = '';
         try {
             const { Content } = await render(post);
-            content = stripSiteStyles(
-                absolutizeHtml(await container.renderToString(Content), pageUrl)
-                    // 加密块（密钥 + 明文占位）整段换掉，别让订阅源把正文 / 密码带出去
-                    .replace(ENCRYPT_BLOCK, `<p>${ENCRYPTED_NOTE[lang] ?? ENCRYPTED_NOTE['zh-cn']}</p>`),
-            );
+            const rawHtml = await container.renderToString(Content);
+            bodyHtml = transformRssHtml(rawHtml, { pageUrl, lang });
         } catch (error) {
             // 单篇渲染失败不影响整个 feed：退化成摘要（description）
             console.warn(`[rss] 正文渲染失败，仅输出摘要：${post.id}`, error);
         }
 
+        // 无 frontmatter description 时自动从正文提取纯文本摘要
+        const description =
+            post.data.description?.trim() ||
+            extractPlainExcerpt(bodyHtml, 160) ||
+            post.data.title;
+
+        // 拼接完整 RSS 内容：按需前置封面图 + 清理后的正文 + 原文/Lite 页脚
+        const chunks: string[] = [];
+        if (coverUrl && !bodyAlreadyHasCover(bodyHtml, post.data.image)) {
+            chunks.push(`<figure><img src="${escapeAttr(coverUrl)}" alt="${escapeAttr(post.data.title)}" /></figure>`);
+        }
+        if (bodyHtml) {
+            chunks.push(bodyHtml);
+        }
+        chunks.push(
+            isEn
+                ? `<hr /><p><a href="${escapeAttr(pageUrl)}">Read full post &amp; comments</a> · <a href="${escapeAttr(liteUrl)}">Lite Mode</a></p>`
+                : `<hr /><p><a href="${escapeAttr(pageUrl)}">在原站阅读全文与评论</a> · <a href="${escapeAttr(liteUrl)}">极简兼容版（Lite）</a></p>`,
+        );
+        const content = chunks.join('\n');
+
+        const itemCustomData = [
+            `<dc:creator>${escapeXml(profileConfig.name)}</dc:creator>`,
+            coverUrl ? `<media:content url="${escapeXml(coverUrl)}" medium="image" />` : '',
+        ]
+            .filter(Boolean)
+            .join('');
+
         items.push({
             title: post.data.title,
             pubDate: post.data.pubDate,
-            description: post.data.description,
+            description,
             content,
             categories: post.data.category ? [post.data.category] : undefined,
             link,
+            customData: itemCustomData,
         });
     }
 
@@ -115,7 +140,11 @@ export async function buildFeed(context: APIContext, lang: string) {
         description: siteDescription(lang) || profileConfig.description,
         site,
         items,
-        xmlns: { atom: 'http://www.w3.org/2005/Atom' },
+        xmlns: {
+            atom: 'http://www.w3.org/2005/Atom',
+            dc: 'http://purl.org/dc/elements/1.1/',
+            media: 'http://search.yahoo.com/mrss/',
+        },
         customData: [
             `<language>${bcp47(lang)}</language>`,
             `<lastBuildDate>${new Date(lastBuild).toUTCString()}</lastBuildDate>`,

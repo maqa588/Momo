@@ -148,30 +148,28 @@ const photoCoverOn = photoCoverEnabled();
 <head>
     <meta charset="UTF-8">
     <!-- 旧版浏览器（如 Chromium 88 以下、IE、老 Safari 等不支持 CSS @layer）自动降级至 /lite/ 极简版 -->
-    <script is:inline data-swup-ignore-script>
+    <script is:inline type="text/javascript" data-swup-ignore-script>
         (function() {
+            var current = window.location;
+            var search = current.search || "";
+            if (/(?:^\?|&)force=desktop(?:&|$)/.test(search)) {
+                try { window.sessionStorage.setItem("force_desktop", "1"); } catch (err) {}
+                return;
+            }
+            if (typeof window.CSSLayerBlockRule !== "undefined") return;
             try {
-                if (location.search.indexOf("force=desktop") !== -1) {
-                    try { sessionStorage.setItem("force_desktop", "1"); } catch (err) {}
-                    return;
-                }
-                try {
-                    if (sessionStorage.getItem("force_desktop") === "1") return;
-                } catch (err) {}
-                var isModern = typeof window.CSSLayerBlockRule !== "undefined";
-                if (!isModern) {
-                    var p = location.pathname || "/";
-                    var clean = p;
-                    if (clean.indexOf("/zh-cn") === 0) {
-                        clean = clean.substring(6);
-                    } else if (clean.indexOf("/en") === 0) {
-                        clean = clean.substring(3);
-                    }
-                    if (!clean || clean === "") clean = "/";
-                    var target = "/lite" + (clean === "/" ? "/" : clean);
-                    location.replace(target);
-                }
-            } catch (e) {}
+                if (window.sessionStorage.getItem("force_desktop") === "1") return;
+            } catch (err) {}
+
+            var path = (current.pathname || "/").replace(/^\/(?:zh-cn|en)(?=\/|$)/, "") || "/";
+            if (/^\/lite(?:\/|$)/.test(path)) return;
+            var target = current.protocol + "//" + current.host + "/lite" + path + search + (current.hash || "");
+            // Safari 3 使用普通导航，并把跳转排到当前脚本执行结束之后。
+            if (/\bAppleWebKit\/52[2-5]\b/.test(window.navigator.userAgent)) {
+                window.setTimeout(function() { current.href = target; }, 0);
+                return;
+            }
+            try { current.replace(target); } catch (err) { current.href = target; }
         })();
     </script>
     <!-- data-swup-ignore-script：swup 每次换页会重放内联脚本，主题初始化只该跑一次 -->

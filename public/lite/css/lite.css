@@ -358,7 +358,7 @@ pre code {
   -webkit-box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
   -moz-box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
-  max-width: 100%;
+  /* 头像用 HTML width 限宽，避免 IE8 在未定宽的浮动容器内错误计算百分比。 */
   height: auto;
 }
 .img-rounded {

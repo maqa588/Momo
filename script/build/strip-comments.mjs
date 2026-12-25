@@ -155,10 +155,11 @@ function stripJs(text) {
 
 // ---------------- HTML ----------------
 
-/** Astro / Svelte 等运行时依赖的注释标记，不能删 */
+/** 保留运行时标记和旧版 IE 条件注释（Lite 的 HTML5 元素兼容脚本）。 */
 function isRuntimeComment(body) {
     const value = body.trim();
-    return /^(?:\[[-\d!]*\]?|\]|astro:[^\s>]+|astro-csp-meta-[^\s>]+)$/.test(value);
+    return /^(?:\[[-\d!]*\]?|\]|astro:[^\s>]+|astro-csp-meta-[^\s>]+)$/.test(value)
+        || /^\[if\s+[^\]]+\]>[\s\S]*<!\[endif\]$/i.test(value);
 }
 
 /** 找到标签结束的 `>`（跳过引号属性里的 `>`），返回其下标；找不到返回 -1 */

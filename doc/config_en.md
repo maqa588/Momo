@@ -50,8 +50,14 @@
     * `PhotoSwipe`: Enable PhotoSwipe
     * `readingProgress`: Show the 2px reading progress bar at the top of article pages (updates with the scroll position; no transition under `prefers-reduced-motion`)
     * `themeReveal.enable`: Whether switching light/dark plays the circular reveal expanding from the theme button (off by default). The new theme expands from the button's position; browsers without View Transitions (Firefox < 144, Safari < 18) or with "reduce motion" enabled switch instantly
-    * `imageCollage.enable`: Enable automatic image collage (consecutive images in the content are arranged into a grid)
-    * `imageCollage.maxColumns`: Max images per row in a collage (2 - 6, default 4); the actual number per row is chosen automatically from the image count, and the images of the last row always fill the whole row
+    * `imageCollage.enable`: Automatic folding switch: when on, 3 or more consecutive images in the body are folded into one group (2 images stay as-is); when off, only automatic folding is disabled. Explicit `:::collage` / `:::stack` containers ignore this switch and `style` and always work
+    * `imageCollage.style`: Default layout for consecutive images without a `:::` wrapper: `collage` keeps the grid collage and `stack` renders the stacked carousel (default `collage`); explicit containers choose by name and ignore this field
+    * `imageCollage.maxColumns`: Max images per row in a grid collage (2 - 6, default 4; applies to automatic folding and explicit `:::collage`); the actual number per row is chosen automatically from the image count, and the images of the last row always fill the whole row
+    * `imageCollage.stack.ratio`: Card aspect ratio of the stacked carousel (CSS `aspect-ratio`, default `4 / 3`, e.g. `1 / 1`, `16 / 9`; shared by automatic stack folding and explicit `:::stack`)
+    * `imageCollage.stack.desktopSides`: Images shown on each side of the center image on desktop (0 - 3, default 2)
+    * `imageCollage.stack.mobileSides`: Images shown on each side of the center image on mobile (0 - 2, default 1)
+    * `imageCollage.stack.cardWidth`: Center card width on desktop (CSS length / `clamp()`, default `clamp(190px, 52%, 380px)`)
+    * `imageCollage.stack.mobileCardWidth`: Center card width on mobile (CSS length / `clamp()`, default `clamp(190px, 64%, 340px)`)
     * `postCard.imageMode`: Cover style of the article cards on the home page, `top` puts the image above the content, `background` uses it as the card background
     * `photoCover.enable`: Enable the photo cover (first page of the home page: a full-screen photo as the background, with `Cover.title` and `Cover.subTitle` centered and enlarged on top of a black mask; scrolling down smoothly moves the title back to its own place, shrinks it to its normal size and returns it to the theme color. **Every other page** — later pagination pages, archive / about / friends and posts — gets a very faint version of the photo as its page background)
     * `photoCover.image`: Path of the photo, relative to `public/` when it starts with `/`, otherwise relative to `src/` (e.g. `assets/cover.jpg`); an empty value is treated as disabled. **You don't need to prepare the blurred placeholder**: the build generates a tiny 32px-wide version of the photo and shows it while the full photo loads.
@@ -82,12 +88,16 @@ For the backend project, refer to [Momo-backend](https://github.com/Motues/Momo-
 * `name`: License name
 * `url`: License URL
 
+The CMS license section offers a list of common licenses (CC series, MIT, Apache 2.0, GPL, etc.); picking one fills in `name` and `url`, and choosing Custom lets you edit them manually. The icon on the right side of the license card is detected from `name` / `url`: the CC family uses the Creative Commons icon, MIT / Apache / GPL / BSD / MPL / Unlicense use their own icons, and unknown licenses fall back to a generic license icon.
+
 ### `friendLinkConfig`
 
 * `name`: Friend link name
 * `avatar`: Friend link icon
 * `url`: Friend link URL
 * `description`: Friend link description, set to an empty string if not needed
+
+Deleting a friend link in the CMS keeps the whole item commented out in `src/config.ts`; commented links are still shown in grey below the friend link list, and clicking Restore followed by Save uncomments and restores them.
 
 ### `i18nConfig`
 
@@ -191,6 +201,8 @@ const exampleProvider: MemoProvider = {
 
 The post frontmatter schema lives in `src/content.config.ts`. Besides the required `title`, `pubDate` and `slugId`, these fields are available:
 
+* `pubDate`: publish date; supports the old `YYYY-MM-DD` format and `YYYY-MM-DD HH:mm:ss` with seconds (quote values that include a time so YAML does not parse them as UTC); article pages still show the date only, while sorting and SEO use the full timestamp
+* `updatedDate`: optional last-modified time in the same format as `pubDate`; the CMS updates it automatically on every save and it is not shown on the post page, but feeds SEO `article:modified_time`, JSON-LD `dateModified`, the sitemap, and the RSS last-build time
 * `draft`: draft post, not emitted by a production build
 * `description`: summary used in lists and SEO
 * `image`: cover image, relative to the post folder (e.g. `./cover.jpg`) or a `/`-prefixed public path

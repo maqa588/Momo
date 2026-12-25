@@ -22,7 +22,7 @@ A minimal Astro blog template (Simplified Chinese / English) — monochrome pale
 | `pnpm build` | `astro build` then `node script/build.mjs` → `dist/` |
 | `pnpm preview` | Preview the build (search works only after a build) |
 | `pnpm cms` | CMS → http://localhost:5188, starts the blog dev server too; normal logs go to `.momo/*.log`, only errors reach the terminal |
-| `pnpm momo <cmd>` | Repo CLI: `backup` / `restore` / `update` / `new` / `clean` / `doctor` / `audit` |
+| `pnpm momo <cmd>` | Repo CLI: `backup` / `restore` / `update` / `new` / `clean` / `doctor` / `audit` / `lang` |
 
 See `pnpm momo --help` and `<cmd> --help`. **Adding a CLI command**: default-export `{ name, summary, usage, options?, run }` from a module in `script/momo/commands/`, register it in `index.js`, and reuse `log` / `parseArgs` / `confirm` / `run` plus the path constants from `lib.js`; Node built-ins only, and destructive commands need `--dry-run` or a confirmation.
 
@@ -45,7 +45,7 @@ See `pnpm momo --help` and `<cmd> --help`. **Adding a CLI command**: default-exp
 - **Posts** live in `src/content/blog/<path>/<lang>.md`: one folder per post, the file name is the language (`zh-cn` / `en`), translations sit side by side; files starting with `_` are ignored.
 - **Standalone pages** live in `src/content/spec/<name>/<lang>.md` (`about`, `friends`) and are read by `getSpec` from `@utils/content/contentUtils`, without the blog schema.
 - **Memos** live in `src/content/memos/<YYYY-MM-DD>.md` (a second memo that day is `<YYYY-MM-DD>-2.md`), one file per memo, images in `src/content/memos/images/`; the page exists only when `siteConfig.memos.enable` is on, and `provider` picks `local` (build-time, editable in the CMS) or `memos-api` (browser runtime, read-only).
-- **Frontmatter**: `title`, `pubDate`, `slugId` (post identity, matches the comment system's `postSlug`, independent of the folder path) are required; `draft`, `description`, `image` (relative to the post folder like `./cover.jpg`, or a `/`-prefixed public path), `category`, `pinTop`, `password` are optional. **New fields must be mirrored in the types and the docs.**
+- **Frontmatter**: `title`, `pubDate`, `slugId` (post identity, matches the comment system's `postSlug`, independent of the folder path) are required; `pubDate` accepts `YYYY-MM-DD` or `YYYY-MM-DD HH:mm:ss` (site dates still render to the day); `updatedDate` (optional, CMS-maintained for SEO/sitemap only), `draft`, `description`, `image` (relative to the post folder like `./cover.jpg`, or a `/`-prefixed public path), `category`, `pinTop`, `password` are optional. **New fields must be mirrored in the types and the docs.**
 - A post's images live in its folder (CMS uploads land in `images/` and are referenced as `./images/xxx.png`); assets in `public/` are referenced as `/xxx`.
 
 ## Markdown & plugins
@@ -64,6 +64,8 @@ Plugins live in `src/plugins/`; **their order is defined by `markdown.processor`
 | `{汉字}(han zi)` | Ruby annotation |
 | `!!text!!` / `==text==` / `++text++` | Collapsible (revealed on hover) / rainbow text / underline |
 | `![caption](./cover.jpg)` | Image, `title` becomes the figcaption |
+| `:::collage` / `:::stack` … `:::` | Explicit grid collage / stacked carousel (≥2 images, always active regardless of `imageCollage.enable` / `style`); `maxColumns` and `imageCollage.stack` control their layout; center click of a stack opens the lightbox |
+| 3+ consecutive images | Auto-folded when `siteConfig.theme.imageCollage.enable` is on; `style` picks the default (`collage` grid or `stack` carousel), 2 images stay as-is |
 | ` ```js title="a.js" {3} ins={4} ` | Code block: `title` / line highlight / diff / line numbers / collapse / wrap |
 
 - The preview updates **incrementally** (new body HTML is patched into the live iframe document), so plugin output must be stable: components with random ids need a stable attribute on their root node (`data-repo` / `data-song-id`).
@@ -71,7 +73,7 @@ Plugins live in `src/plugins/`; **their order is defined by `markdown.processor`
 
 ## Configuration & i18n
 
-- Site config lives in `src/config.ts` — edit it by hand or through the CMS (`pnpm cms` → `#/config`). The CMS only rewrites fields that actually changed, keeping comments and formatting; **deleting a friend link is the exception** — the whole entry is commented out in place, uncomment to restore.
+- Site config lives in `src/config.ts` — edit it by hand or through the CMS (`pnpm cms` → `#/config`). The CMS only rewrites fields that actually changed, keeping comments and formatting; **deleting a friend link is the exception** — the whole entry is commented out in place and still shown greyed in the CMS with a Restore action.
 - `astro.config.mjs` holds no site data (`site` comes from `rootSiteUrl`, i18n from `i18nConfig`); **never set `trailingSlash: 'always'`** (the dev server then misses `404.astro`).
 - `description` accepts a per-language map and `pageDescription()` falls back page → current-language site → default language → `profileConfig`. `i18nConfig.translations[<lang>].Cover` holds the home / archive / about / friends titles and subtitles; every other translated string is defined by the `Translation` interface in `src/i18n/key.ts`, and language files reference the config for `cover`. Pages live under `src/pages/[...locale]/`, with no prefix for the default language.
 - Colors and the rest of the design tokens live in `src/styles/variables.css`: `--link-color` is for text and borders only, while blue as a background needs `--accent-bg` + `--accent-fg`.
@@ -93,7 +95,7 @@ Plugins live in `src/plugins/`; **their order is defined by `markdown.processor`
 | --- | --- |
 | Local search | `script/build/build-search-index.mjs` scans `dist` after the build; anchors come from `rehype-search-anchor.ts`; pinyin / initials are precomputed into the index, index and query share `normalizeText`; no result → TF-IDF similarity recommendations; there is no index under `pnpm dev` |
 | Scrollbars & TOC | OverlayScrollbars owns the page scrollbar (`control/OverlayScrollbars.astro` + `styles/scrollbar.css`); inner containers keep native styling and code blocks never use OS |
-| Images | Lightbox `misc/ImageLightbox.astro` (`theme.PhotoSwipe`); collages from `rehype-image-collage.ts` group consecutive images with ratios from `image-size.ts`; photo cover `PhotoCover.astro` + `photo-cover.css` |
+| Images | Lightbox `misc/ImageLightbox.astro` (`theme.PhotoSwipe`); `rehype-image-collage.ts` renders explicit `:::collage` and folds 3+ consecutive images into the configured default (grid collage or stacked carousel), `rehype-stack-gallery.ts` handles explicit `:::stack` and owns the carousel markup, `imageCollage.stack` controls ratio, side counts and card widths; photo cover `PhotoCover.astro` + `photo-cover.css` |
 | External links & RSS | `misc/ExternalLinkNotice.astro` + `utils/site/externalLink.ts` (subdomains of the same registrable domain are internal); `utils/content/rss.ts` serves `/rss.xml` and `/<lang>/rss.xml` with full `content:encoded`, plus `public/rss.css` for the in-browser view (XML + CSS) |
 
 ## SEO
@@ -113,7 +115,7 @@ Plugins live in `src/plugins/`; **their order is defined by `markdown.processor`
 
 ## Development conventions
 
-- Style: root `src/` mostly uses 4 spaces or tabs with Chinese comments, while `cms/` is 2 spaces without semicolons — do not mix inside a package. User-facing strings are Chinese; identifiers and config keys are English. `dist/`, `.astro/`, `.backup/`, `.momo/`, `node_modules/` are generated — never commit them.
+- Style: root `src/` mostly uses 4 spaces or tabs with Chinese comments, while `cms/` is 2 spaces without semicolons — do not mix inside a package. Site user-facing strings are Chinese; CMS user-facing strings go through `cms/src/i18n/` (zh-cn / en dictionaries); identifiers and config keys are English. `dist/`, `.astro/`, `.backup/`, `.momo/`, `node_modules/` are generated — never commit them.
 - Cover images go through `buildPicture()` from `@utils/image/responsiveImage` (AVIF gets its own quality), and cards and post pages share one `widths` set; with `<Image>`, **always pass `width` matching the largest entry of `widths`**.
 - Touching `src/plugins/` or any Markdown logic **requires verifying the CMS preview too**.
 - Adding or removing config fields means updating `src/types/`, `src/config.ts`, both `src/i18n/language/*.ts` files and `doc/config_*.md`, plus an entry in `doc/release_*.md`.

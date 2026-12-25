@@ -2,6 +2,8 @@
 export interface FrontmatterData {
   title: string
   pubDate: string
+  /** 最后修改时间（CMS 保存时自动更新，可选） */
+  updatedDate?: string
   description: string
   image: string
   draft: boolean
@@ -57,7 +59,15 @@ export interface ConfigDoc {
   path: string
   source: string
   values: ConfigValues
+  /** 被注释保留在 config.ts 里的友链（可恢复） */
+  commentedFriendLinks?: CommentedFriendLink[]
   changed?: boolean
+}
+
+export interface CommentedFriendLink {
+  value: FriendLinkItem
+  /** 恢复后插回原数组的位置：前面有几个有效项 */
+  position: number
 }
 
 export interface FriendLinkItem {

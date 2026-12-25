@@ -23,14 +23,20 @@ import type {
   PreviewResult,
   Stats,
 } from './types'
+import { getLocale, t } from './i18n'
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
-    headers: init?.body instanceof FormData ? undefined : { 'Content-Type': 'application/json' },
+    headers:
+      init?.body instanceof FormData
+        ? { 'X-CMS-Locale': getLocale() }
+        : { 'Content-Type': 'application/json', 'X-CMS-Locale': getLocale() },
   })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error((data as { error?: string }).error || `请求失败 (${res.status})`)
+  if (!res.ok) {
+    throw new Error((data as { error?: string }).error || t('common.api.requestFailed', { status: res.status }))
+  }
   return data as T
 }
 
@@ -75,15 +81,17 @@ export const api = {
     base: string
     lang?: string
     scope?: 'memos'
+    mode?: 'body' | 'full'
+    uiLang?: string
   }) {
     const res = await fetch('/api/preview', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-CMS-Locale': getLocale() },
       body: JSON.stringify(body),
     })
     if (!res.ok) {
       const data = await res.json().catch(() => ({}))
-      throw new Error((data as { error?: string }).error || '预览失败')
+      throw new Error((data as { error?: string }).error || t('common.api.previewFailed'))
     }
     return (await res.json()) as PreviewResult
   },
@@ -109,10 +117,15 @@ export const api = {
   },
 
   // removedFriendLinks：本次删掉的友链在原文数组里的下标，服务端据此把这些项整段注释保留在文件里
-  saveConfig(values: ConfigValues, removedFriendLinks: number[] = []) {
+  // restoredFriendLinks：本次恢复的已注释友链下标（按 commentedFriendLinks 顺序）
+  saveConfig(
+    values: ConfigValues,
+    removedFriendLinks: number[] = [],
+    restoredFriendLinks: number[] = [],
+  ) {
     return req<ConfigDoc>('/api/config', {
       method: 'PUT',
-      body: JSON.stringify({ values, removedFriendLinks }),
+      body: JSON.stringify({ values, removedFriendLinks, restoredFriendLinks }),
     })
   },
 

@@ -50,8 +50,14 @@
     * `PhotoSwipe`: 是否启用图片灯箱模式
     * `readingProgress`: 是否在文章页顶部显示 2px 阅读进度条（跟手更新，`prefers-reduced-motion` 下不做过渡）
     * `themeReveal.enable`: 深浅色切换是否播放「从按钮扩散的圆形揭示」动画（默认关闭）。新主题以主题按钮所在位置为圆心铺满视口；浏览器不支持 View Transitions（Firefox < 144、Safari < 18）或系统开启「减少动态效果」时直接切换
-    * `imageCollage.enable`: 是否启用连续图片自动拼图（正文里连续放置的多张图片自动排成网格）
-    * `imageCollage.maxColumns`: 拼图每行最多放几张图片（2 - 6，默认 4）；实际每行张数会按图片数量自动选择，最后一行的图片自动补满整行
+    * `imageCollage.enable`: 自动折叠开关：开启后正文连续放置的 3 张及以上图片自动合成一组（2 张保持原样）；关闭后只是不再自动折叠。显式 `:::collage` / `:::stack` 语法不受这个开关与 `style` 影响，始终生效
+    * `imageCollage.style`: 没有加 `:::` 样式框的连续多图默认用哪种样式：`collage` 为网格拼图，`stack` 为堆叠轮播（默认 `collage`）；显式语法按容器名选择，不读取这个字段
+    * `imageCollage.maxColumns`: 网格拼图每行最多放几张图片（2 - 6，默认 4，自动折叠与显式 `:::collage` 都生效）；实际每行张数会按图片数量自动选择，最后一行的图片自动补满整行
+    * `imageCollage.stack.ratio`: 堆叠轮播卡片比例（CSS `aspect-ratio`，默认 `4 / 3`，如 `1 / 1`、`16 / 9`；自动折叠 stack 与显式 `:::stack` 共用）
+    * `imageCollage.stack.desktopSides`: 桌面端中间图片两侧各显示几张（0 - 3，默认 2）
+    * `imageCollage.stack.mobileSides`: 移动端中间图片两侧各显示几张（0 - 2，默认 1）
+    * `imageCollage.stack.cardWidth`: 桌面端中间卡片宽度（CSS 长度 / `clamp()`，默认 `clamp(190px, 52%, 380px)`）
+    * `imageCollage.stack.mobileCardWidth`: 移动端中间卡片宽度（CSS 长度 / `clamp()`，默认 `clamp(190px, 64%, 340px)`）
     * `postCard.imageMode`: 首页文章卡片封面样式，`top` 为图片在内容上方，`background` 为图片作为卡片背景
     * `photoCover.enable`: 是否启用照片封面（首页第 1 页：整屏照片做背景，`Cover.title` 与 `Cover.subTitle` 居中并放大显示、叠一层黑色蒙版；向下滚动时标题平滑落回它自己的位置、字号缩回常规大小、颜色回到主题色。**其余所有页面**（分页第 2 页起、归档 / 关于 / 友链 / 文章）都会铺一层很淡的照片作为整页背景）
     * `photoCover.image`: 照片路径，以 `/` 开头相对 `public/` 目录，否则相对 `src/` 目录（如 `assets/cover.jpg`）；留空时按关闭处理。
@@ -80,12 +86,16 @@
 * `name`: License 名称
 * `url`: License 的 URL
 
+CMS 的许可协议分区提供常用协议下拉（CC 系列、MIT、Apache 2.0、GPL 等），选中后自动填入 `name` 和 `url`，也可以选择「自定义」后手动修改。协议卡片右侧的图标会根据 `name` / `url` 自动识别：CC 系列统一使用 Creative Commons 图标，MIT、Apache、GPL、BSD、MPL、Unlicense 等使用对应图标，无法识别时使用通用许可图标。
+
 ### `friendLinkConfig`
 
 * `name`: 友链名称
 * `avatar`: 友链图标
 * `url`: 友链 URL
 * `description`: 友链描述，不需要时填空字符串
+
+在 CMS 配置页删除友链时，整项会以 `// ` 注释保留在 `src/config.ts` 中；被注释的友链仍会以灰色显示在友链列表下方，点击「恢复」并保存即可取消注释还原。
 
 ### `i18nConfig`
 
@@ -189,6 +199,8 @@ const exampleProvider: MemoProvider = {
 
 文章 frontmatter 的 schema 在 `src/content.config.ts`。除必需的 `title`、`pubDate`、`slugId` 外，还可以使用：
 
+* `pubDate`：发布日期，支持旧版 `YYYY-MM-DD`，也支持精确到秒的 `YYYY-MM-DD HH:mm:ss`（带时间时建议加引号，避免 YAML 按 UTC 解析）；前台文章日期仍只显示到日，排序与 SEO 使用完整时间
+* `updatedDate`：最后修改时间（可选），格式同 `pubDate`；CMS 每次保存修改后自动更新，不在文章页展示，用于 SEO 的 `article:modified_time`、结构化数据 `dateModified`、站点地图和 RSS 的最后更新时间
 * `draft`：草稿，生产构建不输出
 * `description`：文章摘要，用于列表与 SEO
 * `image`：封面图，相对文章目录（如 `./cover.jpg`）或以 `/` 开头的 public 路径

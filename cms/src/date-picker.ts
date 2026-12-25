@@ -6,7 +6,8 @@
 //   picker.input                // 真正的输入框（id 挂在它身上，父页面照旧按 id 读写 .value）
 //   picker.closePanel()         // 关弹窗 / 换页时收起面板，避免面板残留在 body 上
 //
-// 值统一成 YYYY-MM-DD（空字符串表示未填）。点输入框或右侧日历按钮展开面板：
+// 值默认统一成 YYYY-MM-DD（空字符串表示未填）；传 `time: true` 时可附加 HH:mm:ss，
+// 变成 YYYY-MM-DD HH:mm:ss（只填日期时仍是 YYYY-MM-DD）。点输入框或右侧日历按钮展开面板：
 // 日 → 月 → 年 三级视图（点标题逐级往上），支持方向键 / PgUp / PgDn / Home / End / Enter / Esc。
 // 输入框也可以直接键入（接受 2026/1/2、2026.1.2、2026年1月2日、20260102），失焦 / 回车时归一化。
 //
@@ -16,6 +17,7 @@
 // 合成 input + change 两个事件，父页面的绑定因此完全不用改。
 import { el } from './dom'
 import { claimOpenPanel, releaseOpenPanel } from './select'
+import { intlLocale, t } from './i18n'
 
 export interface DatePickerConfig {
   id?: string
@@ -23,6 +25,8 @@ export interface DatePickerConfig {
   class?: string
   /** 初始值 YYYY-MM-DD；其他写法先归一化，无法识别按空值处理 */
   value?: string
+  /** 是否支持可选的时间（时:分:秒）；为 true 时值可以是 YYYY-MM-DD HH:mm:ss */
+  time?: boolean
   title?: string
 }
 
@@ -34,7 +38,15 @@ export interface DatePickerControl extends HTMLDivElement {
   closePanel(): void
 }
 
-const WEEK = ['一', '二', '三', '四', '五', '六', '日']
+function weekdays(): string[] {
+  return t('common.date.weekdays').split(',')
+}
+
+function monthTitle(year: number, month: number): string {
+  return new Intl.DateTimeFormat(intlLocale(), { year: 'numeric', month: 'long' }).format(
+    new Date(year, month - 1, 1),
+  )
+}
 
 // 日历按钮图标：静态内联 SVG（不接任何外部输入）
 const CALENDAR_ICON =
@@ -60,11 +72,17 @@ function mondayIndex(date: Date): number {
   return (date.getDay() + 6) % 7
 }
 
-const FULL_RE = /^(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?(?:[T\s].*)?$/
+const FULL_RE = /^(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?(?:[T\s]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/
 const COMPACT_RE = /^(\d{4})(\d{2})(\d{2})$/
 
-/** 解析文本，返回当天 0 点；无法识别或日期不存在（2026-02-31）时返回 null */
-function parseDateText(text: string): Date | null {
+interface ParsedDateText {
+  date: Date
+  /** HH:mm:ss；只填了日期时为 null */
+  time: string | null
+}
+
+/** 解析文本，返回日期与可选时间；无法识别或日期不存在（2026-02-31）时返回 null */
+function parseDateTimeText(text: string): ParsedDateText | null {
   const raw = text.trim()
   if (!raw) return null
   const matched = FULL_RE.exec(raw) || COMPACT_RE.exec(raw)
@@ -76,21 +94,53 @@ function parseDateText(text: string): Date | null {
   const date = new Date(year, month - 1, day)
   // Date 会把 2 月 31 日进位成 3 月，回读校验拦掉
   if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null
-  return date
+  let time: string | null = null
+  if (matched[4] !== undefined) {
+    const hour = Number(matched[4])
+    const minute = Number(matched[5])
+    const second = Number(matched[6] ?? 0)
+    if (hour > 23 || minute > 59 || second > 59) return null
+    time = `${pad2(hour)}:${pad2(minute)}:${pad2(second)}`
+  }
+  return { date, time }
+}
+
+function parseDateText(text: string): Date | null {
+  return parseDateTimeText(text)?.date ?? null
+}
+
+/** 只解析 HH:mm[:ss]；空字符串返回 ''，非法返回 null */
+function parseTimeText(text: string): string | null {
+  const raw = text.trim()
+  if (!raw) return ''
+  const matched = /^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$/.exec(raw)
+  if (!matched) return null
+  const hour = Number(matched[1])
+  const minute = Number(matched[2])
+  const second = Number(matched[3] ?? 0)
+  if (hour > 23 || minute > 59 || second > 59) return null
+  return `${pad2(hour)}:${pad2(minute)}:${pad2(second)}`
+}
+
+function normalizePickerText(text: string, withTime: boolean): string {
+  const parsed = parseDateTimeText(text)
+  if (!parsed) return ''
+  return withTime && parsed.time ? `${isoOf(parsed.date)} ${parsed.time}` : isoOf(parsed.date)
 }
 
 /** 归一化成 YYYY-MM-DD；无法识别时返回空字符串 */
 export function normalizeDateText(text: string): string {
-  const date = parseDateText(text)
-  return date ? isoOf(date) : ''
+  return normalizePickerText(text, false)
 }
 
 export function createDatePicker(config: DatePickerConfig = {}): DatePickerControl {
   const panelId = `cms-date-${++uid}`
+  const withTime = !!config.time
   let open = false
   // 合成事件标记：置位期间不拦截，事件才会传到父页面
   let emitting = false
-  let committed = normalizeDateText(config.value ?? '')
+  const normalize = (text: string) => normalizePickerText(text, withTime)
+  let committed = normalize(config.value ?? '')
   let mode: 'day' | 'month' | 'year' = 'day'
   let viewYear = new Date().getFullYear()
   let viewMonth = new Date().getMonth()
@@ -104,7 +154,7 @@ export function createDatePicker(config: DatePickerConfig = {}): DatePickerContr
     class: 'cms-date-input',
     id: config.id,
     title: config.title,
-    placeholder: 'YYYY-MM-DD',
+    placeholder: withTime ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD',
     autocomplete: 'off',
     spellcheck: false,
     role: 'combobox',
@@ -117,8 +167,8 @@ export function createDatePicker(config: DatePickerConfig = {}): DatePickerContr
   const toggle = el('button', {
     type: 'button',
     class: 'cms-date-toggle',
-    'aria-label': '打开日历',
-    title: '选择日期',
+    'aria-label': t('common.date.openCalendar'),
+    title: t('common.date.selectDate'),
     tabindex: '-1',
     // 不让按钮抢走输入框焦点：抢走会触发 blur，面板还没开就先收起了
     onmousedown: (event: Event) => event.preventDefault(),
@@ -127,7 +177,7 @@ export function createDatePicker(config: DatePickerConfig = {}): DatePickerContr
 
   const root = el(
     'div',
-    { class: `input cms-date${config.class ? ` ${config.class}` : ''}` },
+    { class: `input cms-date${withTime ? ' cms-date--time' : ''}${config.class ? ` ${config.class}` : ''}` },
     [input, toggle],
   ) as DatePickerControl
 
@@ -136,7 +186,7 @@ export function createDatePicker(config: DatePickerConfig = {}): DatePickerContr
     configurable: true,
     get: () => input.value,
     set: (next: string) => {
-      committed = normalizeDateText(String(next ?? ''))
+      committed = normalize(String(next ?? ''))
       input.value = String(next ?? '')
     },
   })
@@ -153,18 +203,34 @@ export function createDatePicker(config: DatePickerConfig = {}): DatePickerContr
     type: 'button',
     class: 'cms-date-nav',
     tabindex: '-1',
-    'aria-label': '上一页',
+    'aria-label': t('common.date.prev'),
     onmousedown: (event: Event) => event.preventDefault(),
   }, ['‹'])
   const nextBtn = el('button', {
     type: 'button',
     class: 'cms-date-nav',
     tabindex: '-1',
-    'aria-label': '下一页',
+    'aria-label': t('common.date.next'),
     onmousedown: (event: Event) => event.preventDefault(),
   }, ['›'])
   const head = el('div', { class: 'cms-date-head' }, [prevBtn, titleBtn, nextBtn])
   const bodyEl = el('div', { class: 'cms-date-body' })
+  const timeInput = withTime
+    ? (el('input', {
+        type: 'text',
+        class: 'cms-date-time-input',
+        placeholder: 'HH:mm:ss',
+        autocomplete: 'off',
+        spellcheck: false,
+        'aria-label': t('common.date.timeLabel'),
+      }) as HTMLInputElement)
+    : null
+  const timeRow = timeInput
+    ? el('div', { class: 'cms-date-time-row' }, [
+        el('span', { class: 'cms-date-time-label' }, [t('common.date.timeLabel')]),
+        timeInput,
+      ])
+    : null
   const todayBtn = el(
     'button',
     {
@@ -173,7 +239,7 @@ export function createDatePicker(config: DatePickerConfig = {}): DatePickerContr
       tabindex: '-1',
       onmousedown: (event: Event) => event.preventDefault(),
     },
-    ['今天'],
+    [t('common.date.today')],
   )
   const footText = el('span', { class: 'cms-date-foot-text' })
   const foot = el('div', { class: 'cms-date-foot' }, [todayBtn, footText])
@@ -183,26 +249,67 @@ export function createDatePicker(config: DatePickerConfig = {}): DatePickerContr
       class: 'cms-date-panel',
       id: panelId,
       role: 'dialog',
-      'aria-label': '选择日期',
+      'aria-label': t('common.date.selectDate'),
       hidden: true,
     },
-    [head, bodyEl, foot],
+    [head, bodyEl, timeRow, foot].filter(Boolean),
   )
   // 面板内按下鼠标不要抢焦点：焦点留在输入框上，键入和键盘操作才连得上
-  panel.addEventListener('mousedown', (event) => event.preventDefault())
+  panel.addEventListener('mousedown', (event) => {
+    // 时间输入框需要正常聚焦；其余按钮 / 空白仍不抢焦点
+    if (timeInput && (event.target === timeInput || timeRow?.contains(event.target as Node))) return
+    event.preventDefault()
+  })
 
   function labelOf(date: Date): string {
-    return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 周${WEEK[mondayIndex(date)]}`
+    const formatted = new Intl.DateTimeFormat(intlLocale(), {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    }).format(date)
+    return t('common.date.fullLabel', {
+      date: formatted,
+      weekday: weekdays()[mondayIndex(date)],
+    })
   }
 
   function committedDate(): Date | null {
     return parseDateText(committed)
   }
 
+  function committedTime(): string {
+    return parseDateTimeText(committed)?.time ?? ''
+  }
+
+  function syncTimeInput() {
+    if (timeInput) timeInput.value = committedTime()
+  }
+
+  /** 把面板里的时间输入合并进 committed；空输入表示清除时间（回到只到日的旧格式） */
+  function commitTimeInput() {
+    if (!timeInput) return
+    const parsed = parseTimeText(timeInput.value)
+    const date = committedDate()
+    if (parsed === null || !date) {
+      syncTimeInput()
+      return
+    }
+    const next = parsed ? `${isoOf(date)} ${parsed}` : isoOf(date)
+    timeInput.value = parsed
+    if (next === committed) return
+    committed = next
+    input.value = next
+    emit()
+  }
+
   /** 渲染当前视图（日 / 月 / 年） */
   function render() {
     const horizontal =
-      mode === 'day' ? ['上个月', '下个月'] : mode === 'month' ? ['上一年', '下一年'] : ['上一组年份', '下一组年份']
+      mode === 'day'
+        ? [t('common.date.prevMonth'), t('common.date.nextMonth')]
+        : mode === 'month'
+          ? [t('common.date.prevYear'), t('common.date.nextYear')]
+          : [t('common.date.prevYears'), t('common.date.nextYears')]
     prevBtn.setAttribute('aria-label', horizontal[0])
     nextBtn.setAttribute('aria-label', horizontal[1])
     bodyEl.textContent = ''
@@ -215,10 +322,11 @@ export function createDatePicker(config: DatePickerConfig = {}): DatePickerContr
   }
 
   function renderDays() {
-    titleBtn.textContent = `${viewYear} 年 ${viewMonth + 1} 月`
+    const title = monthTitle(viewYear, viewMonth)
+    titleBtn.textContent = title
     const week = el('div', { class: 'cms-date-week', 'aria-hidden': 'true' })
-    for (const name of WEEK) week.append(el('span', {}, [name]))
-    const grid = el('div', { class: 'cms-date-grid', role: 'group', 'aria-label': `${viewYear} 年 ${viewMonth + 1} 月` })
+    for (const name of weekdays()) week.append(el('span', {}, [name]))
+    const grid = el('div', { class: 'cms-date-grid', role: 'group', 'aria-label': title })
     const first = new Date(viewYear, viewMonth, 1)
     const start = new Date(viewYear, viewMonth, 1 - mondayIndex(first))
     const todayIso = isoOf(new Date())
@@ -254,21 +362,28 @@ export function createDatePicker(config: DatePickerConfig = {}): DatePickerContr
   }
 
   function renderMonths() {
-    titleBtn.textContent = `${viewYear} 年`
-    const grid = el('div', { class: 'cms-date-months', role: 'group', 'aria-label': `${viewYear} 年月份` })
+    titleBtn.textContent = t('common.date.yearTitle', { year: viewYear })
+    const grid = el('div', {
+      class: 'cms-date-months',
+      role: 'group',
+      'aria-label': t('common.date.yearTitle', { year: viewYear }),
+    })
     const selected = committedDate()
+    const short = new Intl.DateTimeFormat(intlLocale(), { month: 'short' })
+    const long = new Intl.DateTimeFormat(intlLocale(), { year: 'numeric', month: 'long' })
     for (let month = 0; month < 12; month++) {
       const active = !!selected && selected.getFullYear() === viewYear && selected.getMonth() === month
+      const date = new Date(viewYear, month, 1)
       const cell = el(
         'button',
         {
           type: 'button',
           class: `cms-date-month${active ? ' is-selected' : ''}`,
           tabindex: '-1',
-          'aria-label': `${viewYear} 年 ${month + 1} 月`,
+          'aria-label': long.format(date),
           'aria-pressed': active ? 'true' : 'false',
         },
-        [`${month + 1} 月`],
+        [short.format(date)],
       )
       cell.addEventListener('click', () => {
         viewMonth = month
@@ -282,7 +397,11 @@ export function createDatePicker(config: DatePickerConfig = {}): DatePickerContr
 
   function renderYears() {
     titleBtn.textContent = `${yearStart} – ${yearStart + 11}`
-    const grid = el('div', { class: 'cms-date-years', role: 'group', 'aria-label': `${yearStart} 至 ${yearStart + 11} 年` })
+    const grid = el('div', {
+      class: 'cms-date-years',
+      role: 'group',
+      'aria-label': t('common.date.yearRange', { start: yearStart, end: yearStart + 11 }),
+    })
     const selected = committedDate()
     for (let i = 0; i < 12; i++) {
       const year = yearStart + i
@@ -293,7 +412,7 @@ export function createDatePicker(config: DatePickerConfig = {}): DatePickerContr
           type: 'button',
           class: `cms-date-year${active ? ' is-selected' : ''}`,
           tabindex: '-1',
-          'aria-label': `${year} 年`,
+          'aria-label': t('common.date.yearAria', { year }),
           'aria-pressed': active ? 'true' : 'false',
         },
         [String(year)],
@@ -316,9 +435,16 @@ export function createDatePicker(config: DatePickerConfig = {}): DatePickerContr
   }
 
   function pick(next: string) {
-    const changed = next !== committed
-    committed = next
-    input.value = next
+    let value = next
+    if (withTime && timeInput) {
+      const parsed = parseTimeText(timeInput.value)
+      const time = parsed === null ? committedTime() : parsed
+      if (time) value = `${next} ${time}`
+    }
+    const changed = value !== committed
+    committed = value
+    input.value = value
+    syncTimeInput()
     close()
     input.focus({ preventScroll: true })
     if (changed) emit()
@@ -342,23 +468,25 @@ export function createDatePicker(config: DatePickerConfig = {}): DatePickerContr
     if (!raw) {
       if (committed) {
         committed = ''
+        syncTimeInput()
         if (input.isConnected) emit()
       }
       return
     }
-    const parsed = parseDateText(raw)
-    if (!parsed) {
+    const next = normalize(raw)
+    if (!next) {
       input.value = committed
       return
     }
-    const next = isoOf(parsed)
     if (next !== committed) {
       committed = next
       input.value = next
+      syncTimeInput()
       emit()
     } else {
       // 写法不同但同一天（2026/1/2）：只把文本框归一化，不惊动父页面
       input.value = next
+      syncTimeInput()
     }
   }
 
@@ -477,9 +605,10 @@ export function createDatePicker(config: DatePickerConfig = {}): DatePickerContr
     if (open || !root.isConnected) return
     claimOpenPanel(close) // 关掉别的下拉 / 日历面板
     // 外部可能刚改过 .value（syncForm / 切换语言），以输入框为准重算「已提交值」
-    const parsedInput = parseDateText(input.value)
-    committed = parsedInput ? isoOf(parsedInput) : input.value
-    const base = parsedInput ?? new Date()
+    const parsedInput = parseDateTimeText(input.value)
+    committed = parsedInput ? normalize(input.value) : input.value
+    syncTimeInput()
+    const base = parsedInput?.date ?? new Date()
     cursor = startOfDay(base)
     viewYear = cursor.getFullYear()
     viewMonth = cursor.getMonth()
@@ -490,7 +619,7 @@ export function createDatePicker(config: DatePickerConfig = {}): DatePickerContr
     open = true
     root.classList.add('is-open')
     input.setAttribute('aria-expanded', 'true')
-    toggle.setAttribute('aria-label', '收起日历')
+    toggle.setAttribute('aria-label', t('common.date.closeCalendar'))
     render()
     document.addEventListener('pointerdown', onDocPointerDown, true)
     document.addEventListener('keydown', onDocKeyDown, true)
@@ -506,7 +635,7 @@ export function createDatePicker(config: DatePickerConfig = {}): DatePickerContr
     releaseOpenPanel(close)
     root.classList.remove('is-open')
     input.setAttribute('aria-expanded', 'false')
-    toggle.setAttribute('aria-label', '打开日历')
+    toggle.setAttribute('aria-label', t('common.date.openCalendar'))
     panel.hidden = true
     panel.remove()
     document.removeEventListener('pointerdown', onDocPointerDown, true)
@@ -518,6 +647,7 @@ export function createDatePicker(config: DatePickerConfig = {}): DatePickerContr
 
   /** 收起面板（先把文本框里的内容归一化，避免留下半截日期） */
   function closePanel() {
+    commitTimeInput()
     commitTyped()
     close()
   }
@@ -538,8 +668,9 @@ export function createDatePicker(config: DatePickerConfig = {}): DatePickerContr
 
   // 外部（syncForm / 切换语言）直接改过 .value 时，以它为准
   input.addEventListener('focus', () => {
-    const parsed = parseDateText(input.value)
-    committed = parsed ? isoOf(parsed) : input.value
+    const parsed = parseDateTimeText(input.value)
+    committed = parsed ? normalize(input.value) : input.value
+    syncTimeInput()
   })
 
   // 原生 input / change 一律拦下：半截日期不能流到父页面的 state（自动保存会写坏 frontmatter）。
@@ -555,10 +686,32 @@ export function createDatePicker(config: DatePickerConfig = {}): DatePickerContr
     event.stopImmediatePropagation()
   })
 
-  input.addEventListener('blur', () => {
+  input.addEventListener('blur', (event) => {
+    const next = (event as FocusEvent).relatedTarget as Node | null
+    // 焦点移进面板（比如时间输入框）时先别收起
+    if (next && (next === timeInput || panel.contains(next))) {
+      commitTyped()
+      return
+    }
     commitTyped()
     close()
   })
+
+  if (timeInput) {
+    timeInput.addEventListener('blur', (event) => {
+      commitTimeInput()
+      const next = (event as FocusEvent).relatedTarget as Node | null
+      if (!next || !panel.contains(next)) close()
+    })
+    timeInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        commitTimeInput()
+        closePanel()
+        input.focus({ preventScroll: true })
+      }
+    })
+  }
 
   input.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return

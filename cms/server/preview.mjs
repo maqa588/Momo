@@ -19,6 +19,9 @@ import { dirname, join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import matter from 'gray-matter'
+import getReadingTime from 'reading-time'
+import { toString as mdastToString } from 'mdast-util-to-string'
+import ts from 'typescript'
 
 import { remarkTypst } from '../../src/plugins/remark-typst.ts'
 import { parseDirectiveNode } from '../../src/plugins/remark-directive-rehype.ts'
@@ -26,6 +29,7 @@ import { remarkCombined } from '../../src/plugins/remark-combined.ts'
 import { customFigurePlugin } from '../../src/plugins/rehype-figure-plugin.ts'
 import { rehypeLinkTarget } from '../../src/plugins/rehype-link-target.ts'
 import { rehypeImageCollage } from '../../src/plugins/rehype-image-collage.ts'
+import { rehypeStackGallery } from '../../src/plugins/rehype-stack-gallery.ts'
 import { annotatePreviewImages, tagPreviewCollage } from './preview-images.mjs'
 import { admonition } from '../../src/plugins/rehype-component-admonition.ts'
 import { GithubCardComponent } from '../../src/plugins/rehype-component-github-card.ts'
@@ -36,6 +40,7 @@ import { rehypePageFeatures } from '../../src/plugins/rehype-page-features.ts'
 import { rehypePrivateEncrypt } from '../../src/plugins/rehype-private-encrypt.ts'
 import { rehypeMermaid } from '../../src/plugins/rehype-mermaid.ts'
 import ecConfig, { ecThemeOptions } from '../../ec.config.mjs'
+import { formatFullDate } from '../../src/utils/content/time.ts'
 import { normalizeData, BLOG_DIR } from './store.mjs'
 import { CONFIG_PATH, readConfig } from './config-file.mjs'
 import { MEMO_DIR } from './memos.mjs'
@@ -60,6 +65,7 @@ async function getRuntime() {
 
   // 图片拼图：默认值与博客 astro.config.mjs 中保持一致
   const collageSettings = site.theme?.imageCollage ?? {}
+  const stackSettings = collageSettings.stack ?? {}
 
   runtime = {
     key,
@@ -69,7 +75,9 @@ async function getRuntime() {
     },
     collage: {
       enable: collageSettings.enable !== false,
+      style: collageSettings.style === 'stack' ? 'stack' : 'collage',
       maxColumns: collageSettings.maxColumns ?? 4,
+      stack: stackSettings,
     },
   }
   return runtime
@@ -93,6 +101,145 @@ function resolveImg(src, base, prefix = '/blog-content/') {
   if (/^(https?:|data:|#|\/)/.test(src)) return src
   const resolved = posix.normalize(posix.join(base || '', src))
   return prefix + resolved
+}
+
+// ---------- 完整文章模式（full）：文章页头部 ----------
+// 与 src/pages/[...locale]/blog/[...id].astro 的正文页头部一致：标题 / 日期 / 元信息 / 封面 / 草稿提示。
+const ARTICLE_LABELS = {
+  zh: { words: '字', minutes: '分钟', uncategorized: '未分类' },
+  en: { words: 'words', minutes: 'min read', uncategorized: 'Uncategorized' },
+}
+
+const DRAFT_TEXT = {
+  zh: {
+    warning: '草稿警告：',
+    description: '此文章为草稿，只出现在测试环境，生产环境将不会显示。',
+  },
+  en: {
+    warning: 'Draft Warning: ',
+    description:
+      'This article is a draft and only appears in the testing environment. It will not be displayed in the production environment.',
+  },
+}
+
+// 预览里没有图标字体，用内联 SVG 代替文章页的 Icon（不引入外部资源）
+const ARTICLE_ICONS = {
+  date:
+    '<svg class="cms-article-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>',
+  words:
+    '<svg class="cms-article-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>',
+  minutes:
+    '<svg class="cms-article-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>',
+  category:
+    '<svg class="cms-article-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="9" x2="20" y2="9"></line><line x1="4" y1="15" x2="20" y2="15"></line><line x1="10" y1="3" x2="8" y2="21"></line><line x1="16" y1="3" x2="14" y2="21"></line></svg>',
+  warning:
+    '<svg class="cms-draft-icon" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>',
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+// 双引号属性值：单引号不用转义（拖拽提示的 CSS 字符串会用单引号包住）
+function escapeAttr(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+function escapeCssString(value) {
+  return String(value)
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/\r?\n/g, '\\a ')
+}
+
+function encodePathSegments(path) {
+  return path.split('/').map(encodeURIComponent).join('/')
+}
+
+// 封面路径：相对路径按文章目录解析到 /blog-content/，/ 开头按 public 文件，http(s) / data 原样
+function resolveCoverUrl(image, base) {
+  const src = typeof image === 'string' ? image.trim() : image ? String(image).trim() : ''
+  if (!src) return ''
+  if (/^(https?:|data:)/i.test(src)) return src
+  if (src.startsWith('/')) {
+    return '/api/media/file?scope=public&path=' + encodePathSegments(src.replace(/^\/+/, ''))
+  }
+  const resolved = posix.normalize(posix.join(base || '', src.replace(/^\.\//, '')))
+  return '/blog-content/' + encodePathSegments(resolved)
+}
+
+function formatArticleDate(pubDate, lang) {
+  if (!pubDate) return ''
+  try {
+    return formatFullDate(pubDate, lang)
+  } catch {
+    return String(pubDate)
+  }
+}
+
+// 字数 / 阅读时长与 src/plugins/remark-reading-time.ts 同一算法（reading-time + mdast-util-to-string）。
+// 预览管线跳过 remark-reading-time，所以单独解析正文 mdast（不含 frontmatter）再算。
+// remark-directive 会在解析阶段改变指令写法的 AST；博客的 remark-reading-time 在解析后、
+// 转换前拿到的是带指令节点的树，这里保持同样的解析扩展。
+const readingTimeParser = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(remarkDirective)
+
+function readingStats(content) {
+  let text = content
+  try {
+    text = mdastToString(readingTimeParser.parse(content))
+  } catch {
+    /* 解析失败时退回源码统计 */
+  }
+  const stats = getReadingTime(text)
+  return {
+    words: Number.isFinite(stats.words) ? stats.words : 0,
+    minutes: Math.max(1, Math.round(stats.minutes)),
+  }
+}
+
+function renderFullArticle({ data, base, lang, content, bodyHtml, articleStyle }) {
+  const isZh = lang.startsWith('zh')
+  const labels = isZh ? ARTICLE_LABELS.zh : ARTICLE_LABELS.en
+  const draftText = isZh ? DRAFT_TEXT.zh : DRAFT_TEXT.en
+  const title = data.title == null ? '' : String(data.title)
+  const category = data.category == null ? '' : String(data.category)
+  const categoryText = category.trim() ? category : labels.uncategorized
+  const dateText = formatArticleDate(data.pubDate, isZh ? lang || 'zh-cn' : 'en')
+  const coverUrl = resolveCoverUrl(data.image, base)
+  const stats = readingStats(content)
+
+  const coverHtml = coverUrl
+    ? `<div class="cms-article-cover"><img src="${escapeAttr(coverUrl)}" alt="${escapeAttr(title)}" loading="eager" decoding="async"></div>`
+    : ''
+  const draftHtml = data.draft
+    ? `<div class="cms-draft-banner" role="note">${ARTICLE_ICONS.warning}<div><p><span class="cms-draft-banner-title">${escapeHtml(draftText.warning)}</span>${escapeHtml(draftText.description)}</p></div></div>`
+    : ''
+
+  return (
+    '<div class="cms-article">' +
+    '<div class="cms-article-header">' +
+    `<h1 class="cms-article-title">${escapeHtml(title)}</h1>` +
+    `<p class="cms-article-date">${ARTICLE_ICONS.date}<span>${escapeHtml(dateText)}</span></p>` +
+    '<div class="cms-article-meta">' +
+    `<p class="cms-article-meta-item">${ARTICLE_ICONS.words}<span><span class="cms-article-meta-value">${escapeHtml(stats.words)}</span> ${escapeHtml(labels.words)}</span></p>` +
+    `<p class="cms-article-meta-item">${ARTICLE_ICONS.minutes}<span><span class="cms-article-meta-value">${escapeHtml(stats.minutes)}</span> ${escapeHtml(labels.minutes)}</span></p>` +
+    `<p class="cms-article-meta-item">${ARTICLE_ICONS.category}<span class="category-tag">${escapeHtml(categoryText)}</span></p>` +
+    '</div>' +
+    '</div>' +
+    coverHtml +
+    draftHtml +
+    `<article class="markdown-content" style="${articleStyle}">${bodyHtml}</article>` +
+    '</div>'
+  )
 }
 
 // ---------- KaTeX CSS（内联 + 字体路径改写） ----------
@@ -161,6 +308,18 @@ const previewDragScript = await readFile(
   'utf-8',
 )
 
+// 正文 :::stack 堆叠轮播的交互（与站点共用同一个 TypeScript 脚本；去掉类型后内联，
+// 由 preview-sync 在增量更新后重新扫描）
+const stackGalleryScript = ts.transpileModule(
+  await readFile(new URL('../../src/utils/client/stackGalleryCore.ts', import.meta.url), 'utf-8'),
+  {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2020,
+      module: ts.ModuleKind.ESNext,
+    },
+  },
+).outputText
+
 // 预览内的滚动同步 + 增量更新脚本（见文件头注释）
 const previewSyncScript = await readFile(
   join(dirname(fileURLToPath(import.meta.url)), 'preview-sync.js'),
@@ -201,10 +360,13 @@ function createProcessor(base, locale, ec, collage, imageMeta, layout = {}) {
     .use(rehypeMermaid)
     // [文字](url){target="_blank"}：新标签页打开 + 右上箭头图标（与博客同一插件）
     .use(rehypeLinkTarget)
+    // :::stack 指定语法堆叠轮播：必须在拼图之前收走图片（与博客同一插件；显式语法始终生效）
+    .use(rehypeStackGallery, { ...(collage.stack ?? {}), locale })
     // 连续放置的多张图片自动拼图（与博客同一插件与配置）；预览没有真实文件路径，
     // baseDir 由 base（文章目录）推出，/xxx.png 按 public 目录定位
     .use(rehypeImageCollage, {
       ...collage,
+      locale,
       baseDir,
       publicDir: PUBLIC_DIR,
     })
@@ -259,8 +421,12 @@ preview.post('/', async (c) => {
   // 文章语言（编辑器传入），用于 Expressive Code 的界面文案
   const lang = typeof body.lang === 'string' ? body.lang.toLowerCase() : ''
   const locale = lang === 'zh-cn' ? 'zh-CN' : lang || undefined
+  // 预览模式：body 只给正文（默认，兼容旧前端）；full 额外渲染文章页头部
+  const mode = body.mode === 'full' ? 'full' : 'body'
+  // CMS 界面语言（用于预览里的本地化文案，例如图片拖拽提示）
+  const uiLang = typeof body.uiLang === 'string' ? body.uiLang.toLowerCase() : ''
 
-  let html
+  let bodyHtml
   const imageGroups = []
   try {
     const { ec, collage } = await getRuntime()
@@ -268,11 +434,19 @@ preview.post('/', async (c) => {
     const bodyOffset = content ? markdown.indexOf(content) : 0
     const imageMeta = { groups: imageGroups, offset: bodyOffset >= 0 ? bodyOffset : -1 }
     const file = await createProcessor(base, locale, ec, collage, imageMeta, layout).process(markdown)
-    html = String(file)
+    bodyHtml = String(file)
   } catch (e) {
     console.error('[preview] render failed:', e?.stack || e)
     return c.json({ error: e?.message || String(e) }, 400)
   }
+
+  // 拖拽提示文案由文章元素上的 CSS 自定义属性和 prose.css 的 var() 一起决定
+  const dragLabel = uiLang === 'zh-cn' ? '拖动排序' : 'Drag to reorder'
+  const articleStyle = escapeAttr(`--cms-drag-label: '${escapeCssString(dragLabel)}'`)
+  const html =
+    mode === 'full'
+      ? renderFullArticle({ data, base, lang, content, bodyHtml, articleStyle })
+      : `<article class="markdown-content" style="${articleStyle}">${bodyHtml}</article>`
 
   const [tokensCss, markdownCss, viewerCss] = await Promise.all([
     readBlogStyle('variables.css'),
@@ -291,7 +465,9 @@ preview.post('/', async (c) => {
     .update(viewerCss)
     .update(proseCss)
     .update(scrollbarCss)
+    .update(stackGalleryScript)
     .update(previewMermaidScript)
+    .update(mode)
     .digest('hex')
     .slice(0, 12)
 
@@ -302,9 +478,10 @@ preview.post('/', async (c) => {
     PREVIEW_FONT_LINKS +
     `<style>${katexCss}</style>` +
     `<style data-cms-scrollbar>${tokensCss}\n${markdownCss}\n${viewerCss}\n${proseCss}\n${scrollbarCss}</style></head>` +
-    `<body><article class="markdown-content">${html}</article>` +
+    `<body><div data-cms-preview-root>${html}</div>` +
     // 拖拽脚本常驻：增量更新时预览文档不会重建，没在初始文档里的脚本加不进来
     `<script>${previewDragScript}</script>` +
+    `<script>${stackGalleryScript}</script>` +
     `<script>${previewMermaidScript}</script>` +
     `<script>${previewSyncScript}</script>` +
     '</body></html>'

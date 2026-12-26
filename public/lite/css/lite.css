@@ -366,10 +366,13 @@ pre code {
   -moz-border-radius: 6px;
   border-radius: 6px;
 }
-.img-circle {
+.lite-avatar {
+  display: block;
   -webkit-border-radius: 500px;
   -moz-border-radius: 500px;
   border-radius: 500px;
+  -webkit-box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
 }
 
 /* Buttons */

@@ -3,7 +3,7 @@
 //
 // package.json 里只留 `astro build && node script/build.mjs`，构建后的每一步都收在这里：
 // 1. 加密私密文章（必须在搜索索引之前：索引扫描的就是加密后的页面）
-// 2. 转换 Lite 文章图片（在加密之后，清理图片之前）
+// 2. 转换 Lite 图片（在加密之后，清理图片之前）
 // 3. 生成站内搜索索引
 // 4. 清理没有任何产物引用的图片
 // 5. 清理产物里的注释（HTML / CSS / 内联 JS；保留运行时标记与许可注释）
@@ -22,7 +22,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
 const STEPS = [
     [msg('加密私密文章', 'Encrypt private posts'), 'script/build/encrypt-private-posts.mjs'],
-    [msg('转换 Lite 文章图片', 'Convert Lite post images'), 'script/build/build-lite-images.mjs'],
+    [msg('转换 Lite 图片', 'Convert Lite images'), 'script/build/build-lite-images.mjs'],
     [msg('生成搜索索引', 'Build search index'), 'script/build/build-search-index.mjs'],
     [msg('清理未引用图片', 'Prune unused images'), 'script/build/prune-unused-images.mjs'],
     [msg('清理产物注释', 'Strip output comments'), 'script/build/strip-comments.mjs'],
